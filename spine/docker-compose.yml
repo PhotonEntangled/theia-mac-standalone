@@ -1,0 +1,14 @@
+services:
+  aletheia-spine:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aletheia-spine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:30190:30190"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/srv/aletheia/data
+      - ../vault/THEIA-Vault:/srv/aletheia/vault/ALETHEIORAMA

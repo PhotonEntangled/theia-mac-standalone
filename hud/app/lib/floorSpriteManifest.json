@@ -1,0 +1,338 @@
+[
+  {
+    "id": "car",
+    "name": "Car",
+    "width": 94,
+    "height": 148,
+    "linkLight": false
+  },
+  {
+    "id": "plant-1",
+    "name": "Plant 1",
+    "width": 114,
+    "height": 112,
+    "linkLight": false
+  },
+  {
+    "id": "plant-2",
+    "name": "Plant 2",
+    "width": 115,
+    "height": 117,
+    "linkLight": false
+  },
+  {
+    "id": "plant-3",
+    "name": "Plant 3",
+    "width": 105,
+    "height": 110,
+    "linkLight": false
+  },
+  {
+    "id": "couch",
+    "name": "Couch",
+    "width": 156,
+    "height": 86,
+    "linkLight": false
+  },
+  {
+    "id": "sectional",
+    "name": "Sectional",
+    "width": 152,
+    "height": 124,
+    "linkLight": false
+  },
+  {
+    "id": "love-seat",
+    "name": "Love Seat",
+    "width": 138,
+    "height": 82,
+    "linkLight": false
+  },
+  {
+    "id": "single-seat",
+    "name": "Single Seat",
+    "width": 96,
+    "height": 91,
+    "linkLight": false
+  },
+  {
+    "id": "desk",
+    "name": "Desk",
+    "width": 140,
+    "height": 114,
+    "linkLight": false
+  },
+  {
+    "id": "l-desk",
+    "name": "L Desk",
+    "width": 138,
+    "height": 108,
+    "linkLight": false
+  },
+  {
+    "id": "table",
+    "name": "Table",
+    "width": 111,
+    "height": 141,
+    "linkLight": false
+  },
+  {
+    "id": "long-table",
+    "name": "Long Table",
+    "width": 156,
+    "height": 109,
+    "linkLight": false
+  },
+  {
+    "id": "round-table",
+    "name": "Round Table",
+    "width": 105,
+    "height": 108,
+    "linkLight": false
+  },
+  {
+    "id": "bed",
+    "name": "Bed",
+    "width": 97,
+    "height": 139,
+    "linkLight": false
+  },
+  {
+    "id": "queen-bed",
+    "name": "Queen Bed",
+    "width": 130,
+    "height": 143,
+    "linkLight": false
+  },
+  {
+    "id": "twin-bed",
+    "name": "Twin Bed",
+    "width": 82,
+    "height": 143,
+    "linkLight": false
+  },
+  {
+    "id": "nightstand",
+    "name": "Nightstand",
+    "width": 79,
+    "height": 72,
+    "linkLight": true
+  },
+  {
+    "id": "coffee-table",
+    "name": "Coffee Table",
+    "width": 137,
+    "height": 78,
+    "linkLight": false
+  },
+  {
+    "id": "tv-stand",
+    "name": "TV Stand",
+    "width": 154,
+    "height": 60,
+    "linkLight": false
+  },
+  {
+    "id": "rug",
+    "name": "Rug",
+    "width": 147,
+    "height": 109,
+    "linkLight": false
+  },
+  {
+    "id": "bookshelf",
+    "name": "Bookshelf",
+    "width": 144,
+    "height": 65,
+    "linkLight": false
+  },
+  {
+    "id": "dresser",
+    "name": "Dresser",
+    "width": 135,
+    "height": 66,
+    "linkLight": false
+  },
+  {
+    "id": "dining-chair",
+    "name": "Dining Chair",
+    "width": 77,
+    "height": 80,
+    "linkLight": false
+  },
+  {
+    "id": "office-chair",
+    "name": "Office Chair",
+    "width": 86,
+    "height": 93,
+    "linkLight": false
+  },
+  {
+    "id": "kitchen-island",
+    "name": "Kitchen Island",
+    "width": 140,
+    "height": 98,
+    "linkLight": false
+  },
+  {
+    "id": "counter",
+    "name": "Counter",
+    "width": 150,
+    "height": 68,
+    "linkLight": false
+  },
+  {
+    "id": "fridge",
+    "name": "Fridge",
+    "width": 97,
+    "height": 118,
+    "linkLight": false
+  },
+  {
+    "id": "stove",
+    "name": "Stove",
+    "width": 119,
+    "height": 92,
+    "linkLight": false
+  },
+  {
+    "id": "sink",
+    "name": "Sink",
+    "width": 135,
+    "height": 90,
+    "linkLight": false
+  },
+  {
+    "id": "toilet",
+    "name": "Toilet",
+    "width": 58,
+    "height": 105,
+    "linkLight": false
+  },
+  {
+    "id": "bathtub",
+    "name": "Bathtub",
+    "width": 153,
+    "height": 85,
+    "linkLight": false
+  },
+  {
+    "id": "shower",
+    "name": "Shower",
+    "width": 133,
+    "height": 117,
+    "linkLight": false
+  },
+  {
+    "id": "washer",
+    "name": "Washer",
+    "width": 89,
+    "height": 106,
+    "linkLight": false
+  },
+  {
+    "id": "dryer",
+    "name": "Dryer",
+    "width": 88,
+    "height": 105,
+    "linkLight": false
+  },
+  {
+    "id": "stairs-up",
+    "name": "Stairs Up",
+    "width": 98,
+    "height": 109,
+    "linkLight": false
+  },
+  {
+    "id": "stairs-down",
+    "name": "Stairs Down",
+    "width": 93,
+    "height": 110,
+    "linkLight": false
+  },
+  {
+    "id": "lamp",
+    "name": "Lamp",
+    "width": 85,
+    "height": 85,
+    "linkLight": true
+  },
+  {
+    "id": "floor-lamp",
+    "name": "Floor Lamp",
+    "width": 60,
+    "height": 110,
+    "linkLight": true
+  },
+  {
+    "id": "side-table",
+    "name": "Side Table",
+    "width": 99,
+    "height": 99,
+    "linkLight": false
+  },
+  {
+    "id": "patio-table",
+    "name": "Patio Table",
+    "width": 116,
+    "height": 106,
+    "linkLight": false
+  },
+  {
+    "id": "outdoor-chair",
+    "name": "Outdoor Chair",
+    "width": 86,
+    "height": 100,
+    "linkLight": false
+  },
+  {
+    "id": "grill",
+    "name": "Grill",
+    "width": 140,
+    "height": 79,
+    "linkLight": false
+  },
+  {
+    "id": "potted-tree",
+    "name": "Potted Tree",
+    "width": 103,
+    "height": 105,
+    "linkLight": false
+  },
+  {
+    "id": "cabinet",
+    "name": "Cabinet",
+    "width": 146,
+    "height": 60,
+    "linkLight": false
+  },
+  {
+    "id": "door",
+    "name": "Door",
+    "width": 127,
+    "height": 95,
+    "linkLight": false
+  },
+  {
+    "id": "sliding-door",
+    "name": "Sliding Door",
+    "width": 152,
+    "height": 38,
+    "linkLight": false
+  },
+  {
+    "id": "window",
+    "name": "Window",
+    "width": 144,
+    "height": 36,
+    "linkLight": false
+  },
+  {
+    "id": "wall-segment",
+    "name": "Wall Segment",
+    "width": 147,
+    "height": 40,
+    "linkLight": false
+  }
+]

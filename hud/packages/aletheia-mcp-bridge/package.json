@@ -1,0 +1,15 @@
+{
+  "name": "aletheia-mcp-bridge",
+  "version": "1.0.0",
+  "description": "Zero-bloat stdio MCP bridge from Jarvis V5 on local-workstation to aletheia-server over Tailscale",
+  "private": true,
+  "type": "module",
+  "main": "index.mjs",
+  "scripts": {
+    "start": "node index.mjs",
+    "test": "node smoke-test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

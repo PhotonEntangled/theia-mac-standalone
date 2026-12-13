@@ -1,0 +1,25 @@
+{
+  "name": "@aletheia/durable-pi-sidecar",
+  "private": true,
+  "type": "module",
+  "description": "Local Windows durable-pi sidecar replacing codex.exe for Jarvis Desktop coding and CAD sessions.",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "check": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.0.3",
+    "@earendil-works/pi-ai": "1.0.3",
+    "@earendil-works/pi-durable": "1.0.3",
+    "express": "^5.1.0",
+    "tsx": "^4.20.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

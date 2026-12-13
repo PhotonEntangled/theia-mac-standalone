@@ -1,0 +1,5 @@
+# Jarvis 3D modeling tools. Installed once into Jarvis's own Python, never the user's.
+build123d>=0.10,<0.12
+numpy>=1.26
+scipy>=1.11
+pillow>=10

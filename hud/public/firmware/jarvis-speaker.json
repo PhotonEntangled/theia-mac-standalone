@@ -1,0 +1,9 @@
+{
+  "version": "1.1.2",
+  "board": "waveshare-esp32-s3-audio",
+  "chip": "ESP32-S3",
+  "address": 0,
+  "size": 3502432,
+  "sha256": "f70aee14e89501c242efb556946430cccbd99d3d7585e2981e0e01de7917c42f",
+  "builtAt": "2026-12-05T00:12:34.388Z"
+}

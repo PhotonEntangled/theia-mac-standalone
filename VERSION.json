@@ -1,0 +1,7 @@
+{
+    "version":  "1.1.0",
+    "releasedAt":  "2026-12-13T23:47:38Z",
+    "repo":  "PhotonEntangled/theia-mac-standalone",
+    "branch":  "main",
+    "notes":  "Initial Mac Standalone Release: Paste Receiver key intake, 1-click self-updater, and low-latency local voice."
+}

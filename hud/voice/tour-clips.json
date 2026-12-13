@@ -1,0 +1,17 @@
+{
+  "about": "Lines Jarvis speaks during the first-run tour. Each becomes public/assets/voice/tour/<id>.wav in the Jarvis voice. In development the app makes any clip that is missing, or whose text changed, as soon as the voice engine is ready. Edit a line here and restart `npm run dev` to remake it.",
+  "clips": [
+    { "id": "boot-morning", "text": "Good morning. Allow me to show you around." },
+    { "id": "boot-afternoon", "text": "Good afternoon. Allow me to show you around." },
+    { "id": "boot-evening", "text": "Good evening. Allow me to show you around." },
+    { "id": "boot-late", "text": "Working late, I see. Allow me to show you around." },
+    { "id": "chapter-voice", "text": "You can talk to me naturally. Just tap me, and I'm listening." },
+    { "id": "chapter-hud", "text": "Ask me to create custom widgets for your dashboard, to track your progress or help you work." },
+    { "id": "chapter-nav", "text": "Tap me, and every page opens up around me. Or just ask, and I'll take you there." },
+    { "id": "chapter-action", "text": "And I don't just answer questions. I take action, on your computer, across the web, and around your home." },
+    { "id": "welcome", "text": "Welcome aboard!" },
+    { "id": "suite", "text": "Would you like to get started by connecting some apps? You can always do this later in Settings." },
+    { "id": "arrival-online", "text": "Bringing your systems online." },
+    { "id": "arrival-ready", "text": "All yours. Tap me and ask for anything." }
+  ]
+}

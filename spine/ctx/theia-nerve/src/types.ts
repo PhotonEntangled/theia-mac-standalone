@@ -1,0 +1,301 @@
+/** Possible high-level states an agent session can be in. */
+export type AgentStatusKind = 'IDLE' | 'THINKING' | 'STREAMING' | 'DONE' | 'ERROR';
+
+/** Fine-grained agent state including current tool activity. */
+export interface GranularAgentState {
+  status: AgentStatusKind;
+  toolName?: string;        // e.g., "read", "exec", "web_search"
+  toolDescription?: string; // e.g., "Reading src/types.ts"
+  since: number;            // Date.now() of last state change
+}
+
+/** A gateway session (main agent or sub-agent). Fields are optional due to API version variance. */
+export interface Session {
+  sessionKey?: string;
+  key?: string;
+  id?: string;
+  label?: string;
+  identityName?: string;
+  state?: string;
+  agentState?: string;
+  busy?: boolean;
+  processing?: boolean;
+  status?: string;
+  lastActivity?: string | number;
+  updatedAt?: number;
+  abortedLastRun?: boolean;
+  model?: string;
+  thinking?: string;
+  thinkingLevel?: string;
+  /** The level the gateway says an unset thinkingLevel resolves to for this session. */
+  thinkingDefault?: string;
+  totalTokens?: number;
+  contextTokens?: number;
+  parentSessionKey?: string; // from gateway API (newer session row shape)
+  parentId?: string;  // from gateway API (v2026.2.9+)
+  inputTokens?: number;
+  outputTokens?: number;
+  channel?: string;
+  kind?: string;
+  displayName?: string;
+}
+
+/** Extract the canonical key from a Session object (handles API inconsistency). */
+export function getSessionKey(s: Session): string {
+  return s.sessionKey || s.key || s.id || '';
+}
+
+/** A single entry in the agent activity log (displayed in the TopBar). */
+export interface AgentLogEntry {
+  icon: string;
+  text: string;
+  ts: number;
+}
+
+/** A gateway event entry shown in the events panel. */
+export interface EventEntry {
+  badge: string;
+  badgeCls: string;
+  desc: string;
+  ts: Date;
+}
+
+export interface Memory {
+  type: 'section' | 'item' | 'daily';
+  text: string;
+  date?: string;
+  /** Temporary ID for optimistic updates */
+  tempId?: string;
+  /** True while the operation is pending confirmation */
+  pending?: boolean;
+  /** True if the operation failed (for error display before removal) */
+  failed?: boolean;
+  /** True if this memory is being deleted (fade out animation) */
+  deleting?: boolean;
+}
+
+/** Memory category types for storing new memories */
+export type MemoryCategory = 'preference' | 'fact' | 'decision' | 'entity' | 'other';
+
+/** API response for memory operations */
+export interface MemoryApiResponse {
+  ok: boolean;
+  error?: string;
+  result?: unknown;
+}
+
+/** Aggregated token usage and cost data from the gateway. */
+export interface TokenData {
+  entries?: TokenEntry[];
+  totalCost?: number;
+  totalInput?: number;
+  totalOutput?: number;
+  totalCacheRead?: number;
+  totalMessages?: number;
+  persistent?: {
+    totalCost: number;
+    totalInput: number;
+    totalOutput: number;
+    lastUpdated: string;
+  };
+  updatedAt?: number;
+}
+
+/** Per-source breakdown of token usage and cost. */
+export interface TokenEntry {
+  source: string;
+  cost: number;
+  messageCount?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  errorCount?: number;
+}
+
+/**
+ * Possible roles for chat messages. `custom` is an entry an OpenClaw extension
+ * recorded (see `customType`), such as `openclaw.nested-tool.v1`: one tool a
+ * code-mode exec script ran, its call and result as content blocks.
+ */
+export type ChatMessageRole = 'user' | 'assistant' | 'tool' | 'toolResult' | 'system' | 'custom';
+
+/** Discriminated content block types */
+export type ContentBlockType = 'text' | 'tool_use' | 'toolCall' | 'tool_result' | 'toolResult' | 'image' | 'thinking';
+
+/** A single chat message (user, assistant, tool, or system). */
+export interface ChatMessage {
+  role: ChatMessageRole;
+  content: string | ContentBlock[];
+  /** On a `custom` entry: what recorded it, e.g. `openclaw.nested-tool.v1`. */
+  customType?: string;
+  /** On a tool result: the tool that produced it. */
+  toolName?: string;
+  /** On a tool result: the id of the call it answers. */
+  toolCallId?: string;
+  text?: string;
+  timestamp?: string | number;
+  createdAt?: string | number;
+  ts?: string | number;
+  MediaPath?: string;
+  MediaPaths?: string[];
+  MediaType?: string;
+  MediaTypes?: string[];
+  MediaUrl?: string;
+  MediaUrls?: string[];
+  /**
+   * On a prompt in chat.history: the key the gateway recorded it under. For a
+   * chat.send prompt a 2026.9 gateway records `<chat.send idempotencyKey>:user`.
+   */
+  idempotencyKey?: string;
+  /** Gateway transcript metadata (chat.history). */
+  __openclaw?: {
+    /** The same key as the message's own idempotencyKey, when the gateway copies it here. */
+    idempotencyKey?: string;
+    /** Agent run that produced the message; changes when a new turn starts. */
+    runId?: string;
+    /** Set on the reply that ended its run: the one the run's live final delivered. */
+    runTerminal?: boolean;
+    /** Set on the first visible message after the gateway hid a turn's prompt (heartbeat polls). */
+    turnBoundary?: boolean;
+    /** The transcript entry's own id; the same on every chat.history read. */
+    id?: string;
+    /** The entry's position in the session transcript. */
+    seq?: number;
+  };
+}
+
+/** A content block within a multi-part message (text, tool call, image, etc.). */
+export interface ContentBlock {
+  type: ContentBlockType;
+  text?: string;
+  name?: string;
+  input?: Record<string, unknown>;
+  id?: string;
+  toolCallId?: string;
+  /** On a tool result block: the tool that produced it (OpenClaw nested tool entries say so). */
+  toolName?: string;
+  arguments?: string | Record<string, unknown>;
+  content?: string | ContentBlock[];
+  /** Image content block fields (from gateway) */
+  data?: string;       // base64 image data
+  mimeType?: string;   // e.g. "image/jpeg"
+  omitted?: boolean;
+  bytes?: number;
+  /** On an omitted image from current OpenClaw: the id artifacts.download returns its bytes by. */
+  artifactId?: string;
+  /** Anthropic-style image source */
+  source?: { type?: string; media_type?: string; data?: string };
+  /** Gateway-hosted image (an agent's delivered attachment): a gateway path such as
+   *  `/api/chat/media/outgoing/<sessionKey>/<id>/full`, loaded through Nerve's /api/chat-media. */
+  url?: string;
+  openUrl?: string;
+  alt?: string;
+}
+
+/** Gateway message types */
+export interface GatewayEvent {
+  type: 'event';
+  event: string;
+  payload?: unknown;
+  seq?: number;
+  stateVersion?: { presence: number; health: number };
+}
+
+export interface GatewayRequest {
+  type: 'req';
+  id: string;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface GatewayResponse {
+  type: 'res';
+  id: string;
+  ok: boolean;
+  payload?: unknown;
+  error?: { message: string; code?: string };
+}
+
+export type GatewayMessage = GatewayEvent | GatewayRequest | GatewayResponse;
+
+/** Generic event payload for gateway events */
+export interface EventPayload {
+  sessionKey?: string;
+  state?: string;
+  agentState?: string;
+  runId?: string;
+  seq?: number;
+  message?: ChatMessage | string;
+  messages?: ChatMessage[];
+  content?: ContentBlock[];
+  name?: string;
+  error?: string;
+  errorMessage?: string;
+  stopReason?: string;
+}
+
+// ─── Typed event payloads ────────────────────────────────────────────
+
+/** Payload for 'chat' events */
+export interface ChatEventPayload {
+  sessionKey?: string;
+  state?: string;
+  runId?: string;
+  seq?: number;
+  message?: ChatMessage | string;
+  messages?: ChatMessage[];
+  content?: ContentBlock[];
+  /** Protocol v4: text appended by this delta (or the whole text when `replace` is set) */
+  deltaText?: string;
+  /** Protocol v4: `deltaText` replaces the current text instead of appending */
+  replace?: boolean;
+  /** Protocol v4: progress phase on `status` frames */
+  phase?: string;
+  error?: string;
+  errorMessage?: string;
+  stopReason?: string;
+}
+
+/** Payload for 'agent' events (state changes + tool streaming) */
+export interface AgentEventPayload {
+  sessionKey?: string;
+  state?: string;
+  agentState?: string;
+  /** Present when stream === 'tool' */
+  stream?: string;
+  /** Tool stream data (present when stream === 'tool') */
+  data?: AgentToolStreamData;
+  totalTokens?: number;
+  contextTokens?: number;
+}
+
+/** Data within an agent tool-stream event */
+export interface AgentToolStreamData {
+  phase: 'start' | 'result';
+  toolCallId?: string;
+  name?: string;
+  args?: Record<string, unknown>;
+  /** On a result: what the tool reported, e.g. a web search's `query` (Codex knows it only then). */
+  result?: unknown;
+}
+
+/** Payload for 'cron' events */
+export interface CronEventPayload {
+  name?: string;
+}
+
+/** Payload for error events */
+export interface ErrorEventPayload {
+  message?: string;
+  error?: string;
+}
+
+/** Sessions list RPC response */
+export interface SessionsListResponse {
+  sessions?: Session[];
+}
+
+/** Chat history RPC response */
+export interface ChatHistoryResponse {
+  messages?: ChatMessage[];
+}

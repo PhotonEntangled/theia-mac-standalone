@@ -1,0 +1,591 @@
+# Changelog — Aletheia Nerve (`phase2-obsidian-memory`)
+
+All timestamps are recorded in **NZDT (`Pacific/Auckland`, UTC+13)**.
+
+## 2026-12-07 — Worker checkout seed, jail DNS, and response chaining
+
+- **Time:** 2026-12-07 12:07 Pacific/Auckland
+- **Changes:**
+  - Spawn seeds a fresh writable clone into `/srv/aletheia/worktrees/<taskId>`. When the task names no repository, the source is the aletheia-server checkout `/srv/aletheia/stack/theia-nerve` on `phase2-obsidian-memory`. Workers commit in that worktree. The live contract root stays read-only.
+  - The jail keeps host network egress. bwrap's private `/run` was mode `0700`, so the worker uid could not read `/etc/resolv.conf` and DNS for `github.com` and `registry.npmjs.org` failed. The entry script opens `/run`, and the jail bind-mounts a mode `0644` copy of the host stub resolver. Fetch-needing tasks are not rejected at dispatch.
+  - `POST /api/aletheia/v1/responses` stores each response id with its input and output in memory for 30 minutes (`server/lib/aletheia-response-chain.ts`). `previous_response_id` replays that context into `input` and is removed before OpenRouter. An unknown or expired id returns 400 naming the id. Requests without the field stay unchanged.
+  - `SOUL.md` was not modified.
+
+## 2026-12-06 — Factory jail, deliverable gate, leases, and working memory
+
+- **Time:** 2026-12-06 23:07 Pacific/Auckland
+- **Changes:**
+  - Worker jail runs as the uid that owns the worktree (`theserver`). Fresh worktrees are created as that user, so git and chmod succeed inside the jail.
+  - `SOUL.md` parity stays on `/srv/aletheia/prompts/SOUL.md` via `ensureSoulMdInvariant()`. A matching file is left in place. A missing file is restored only from a backup whose SHA-256 matches. Cards no longer freeze-copy that hash into the rubric.
+  - An empty worker result is requeued once with the failure tail, then dead-lettered as `NO_DELIVERABLE` with the last events and a `bail_out` naming `worker_deliverable`. Specs over 12,000 characters are rejected before the run with a split instruction.
+  - Write leases are one per task worktree. Read-only task types still take no lease.
+  - Cancel removes todo, backlog, and review cards with no active run. Delete is idempotent and still refuses an active run.
+  - Dream Mode and prompt assembly use `/srv/aletheia/data/working-memory.md`. `assert_safe_data_path` is unchanged.
+  - A dropped talk stream that already contains a final is persisted and spoken.
+  - `SOUL.md` was not modified.
+
+## 2026-12-06 — Responses API proxy for Codex
+
+- **Time:** 2026-12-06 19:45 Pacific/Auckland
+- **Changes:**
+  - Added `POST /api/aletheia/v1/responses`. Codex 0.174 can only call `/responses`, and that route was missing, so the first model call returned 404. The route forwards the Responses body to OpenRouter `/responses` after the same banned-model veto and spend check as `/chat/completions`.
+  - SSE on this path skips compression, same as chat completions.
+  - `SOUL.md` was not modified.
+
+## 2026-12-06 — Worker jail, async Kanban execute, queued-card cancel
+- **Time:** 2026-12-06 18:03 Pacific/Auckland
+- **Changes:**
+  - Added an in-jail `exec` tool and pre-clone of the target repo into `/srv/aletheia/worktrees/<taskId>` (`.git` present). The jail keeps network egress for git clone/fetch/push, mounts `/srv/aletheia/stack/theia-nerve` read-only, and masks `.env`.
+  - `POST /api/kanban/tasks/:id/execute` now returns **202** with the task immediately and runs compilation plus worker start in the background. An idempotency key (body or `Idempotency-Key` header) on create or execute returns the existing task instead of starting a second one.
+  - Added `POST /api/kanban/tasks/:id/cancel` for queued todo/backlog cards. It refuses any card with an active run, is idempotent when repeated, and does not reuse abort. `DELETE` also refuses an active run.
+  - `SOUL.md` was not modified.
+
+## 2026-12-06 — MiMo Voice Stall Watchdog, Deep Ceiling, Pass-2 Isolation & Incomplete Transcript Rule
+- **Time:** 2026-12-06 13:45 NZDT (UTC+13)
+- **Changes:**
+  - Replaced the fixed 120s wall-clock `VOICE_REPLY_DEADLINE_MS` timer in `server/lib/aletheia-gateway.ts` with an activity-resetting idle/stall watchdog (`VOICE_REPLY_STALL_MS = 120_000`, keeping `VOICE_REPLY_DEADLINE_MS` exported for backwards compatibility) that resets on `onThinkingDelta`, `onToolLifecycle`, `onToolEvent`, and `onDelta` progress.
+  - Paired the stall watchdog with an overall hard ceiling: `180_000` ms (`VOICE_STANDARD_CEILING_MS`) for standard voice turns and `300_000` ms (`VOICE_DEEP_CEILING_MS`) for `deep` (MiMo) voice turns, and aligned `callOpenRouterStream`'s per-request timeout for deep voice calls to `VOICE_DEEP_CEILING_MS`.
+  - Isolated Pass-2 verification on voice calls under an independent bounded timeout (`VOICE_PASS2_TIMEOUT_MS = 45_000`, skipping Pass-2 when remaining ceiling budget `< 30_000` ms) and disarmed turn-level voice timers after Pass-1 succeeds so Pass-2 can never discard a valid Pass-1 reply.
+  - Added graceful late-timeout preservation: when the voice timeout fires after `>= 80` chars of visible `onDelta` text have streamed, the gateway finalizes, persists, and speaks the partial reply with a brief natural truncation note instead of discarding it into a silent `state: 'error'`.
+  - Added a concise 2-line **Incomplete voice transcript** rule to `/srv/aletheia/prompts/talk-persona.md` (leaving `SOUL.md` v2 untouched).
+  - Added 4 focused Vitest tests in `server/routes/aletheia-talk-voice.test.ts` and updated `SYSTEM_MANIFEST.md`.
+
+## 2026-12-06 — Specialist Sub-Agent Templates & Default-Deny Tool Scoping
+- **Time:** 2026-12-06 13:35 NZDT (UTC+13)
+- **Changes:**
+  - Added strict v1 YAML Specialist Template contract, deterministic parser, Zod `z.strictObject` schema, locked 3-tier open-weight resolver, static default-deny tool filter, and cross-mode root isolation in `server/lib/aletheia-specialists.ts`.
+  - Seeded 15 canonical v1 specialist YAML templates under `/srv/aletheia/prompts/specialists/` across `dark-factory` (5), `debby` (4), `kurzgesagt` (3), and `nz-tradies` (3, strictly isolated; 2 active quote specialists + 13 candidates).
+  - Wired default-deny tool scoping and root checks into `server/lib/aletheia-tools.ts` (`getAdvertisedTheiaTools`, `executeTheiaTool`, `read_vault_note`, `search_vault`), specialist contract injection into `server/lib/aletheia-prompt-assembly.ts` (`renderSpecialistContractBlock`, `assembleWorkerPrompt`, `PodDagStageSchema`), and specialist selection + round-cap scoping into `server/lib/aletheia-gateway.ts` and `server/routes/kanban.ts`.
+  - Exposed `specialists` templates and per-mode `rosterCounts` in `GET /api/aletheia/harness/overview` (`server/routes/aletheia-api.ts`) and added a compact glanceable `Specialists` tab in `src/features/harness/HarnessInspectorTabs.tsx` & `src/features/harness/HarnessView.tsx`.
+  - Added comprehensive Vitest suite `server/lib/aletheia-specialists.test.ts` to `npm run test:core` (36 suites) and updated `SYSTEM_MANIFEST.md`.
+
+## 2026-12-06 — Bounded `read_vault_note`, `open_source` Outline Preview & Synthesis-Preserving Voice Fallback
+- **Time:** 2026-12-06 13:23 NZDT (UTC+13)
+- **Changes:**
+  - Added read-only `read_vault_note` tool (`server/lib/aletheia-reader.ts`, `server/lib/aletheia-tools.ts`, `server/lib/aletheia-tool-middleware.ts`) enforcing path-traversal/symlink jail plus Project Mode `readRoots` and `doNotProject` guards, returning a compact headings outline and bounded excerpt (up to 10,000 chars) with optional `section` lookup and `offset` pagination.
+  - Enhanced `open_source` for `obsidian_note` sources to return a compact headings outline and opening ~1,500-char excerpt in a single tool round.
+  - Tightened `ask_jev_file` tool description to restrict it strictly to yes/no, multiple-choice, or weighted-factor screening and direct prose reading to `read_vault_note`.
+  - Fixed `server/lib/aletheia-gateway.ts` to ALWAYS preserve a non-empty synthesized `finalText` even when `toolRoundCapHit` is true, made `toolReplyFallback` context-aware (no Kanban boilerplate unless Kanban/worker tools or `workIntent` are active), and added `buildConversationalFallbackSpeech` so voice TTS never reads raw `(N succeeded, M failed)` tool counts.
+  - Added targeted Vitest coverage in `server/lib/aletheia-reader-discovery.test.ts` and `server/routes/aletheia-tool-replies.test.ts`, and updated `SYSTEM_MANIFEST.md`.
+
+## 2026-12-06 — `SOUL.md` v2, System Manifest, Pre-Flight Impact Gate & `test:core`
+- **Time:** 2026-12-06 ~13:15 NZDT (UTC+13)
+- **Changes:**
+  - Applied founder-approved **`SOUL.md` v2** (`/srv/aletheia/prompts/SOUL.md`, `2,540` bytes, `344` words, SHA-256 `8157df701f7bdf2b38cdbe192693b0df08475af05c420530d922f8fbe4dc3963`) after backing up v1 (`1,835` bytes) to `/srv/aletheia/backups/SOUL.md.v1-2026-12-06.bak`. Added dual-domain versatility (systems engineering / Dark Factory + philosophical/theological R&D) and true partner / earned enthusiasm (anti-flattery) while preserving the 9-item `## Banned Phrases` contract verbatim.
+  - Updated `EXPECTED_SOUL_MD_SHA256` in `server/lib/dream-factory-constitution.ts` and v2 parity assertions in `server/lib/aletheia-prompt-assembly.test.ts`.
+  - Added **`SYSTEM_MANIFEST.md`** mapping all 7 live subsystems, primary files, API routes, prompt assets, SQLite/data stores, and dependency hubs grounded in `/srv/aletheia/data/code-graph.sqlite` (`645` files, `3,163` symbols, `2,808` edges).
+  - Wired the mandatory **Pre-Flight Impact Gate** into `/srv/aletheia/prompts/coordinator-persona.md` and `CODING_STANDARDS_CONTRACT` (`server/lib/aletheia-prompt-assembly.ts`).
+  - Added canonical **`npm run test:core`** script in `package.json` covering 35 core Aletheia suites as a single deterministic pre-deploy gate.
+
+## 2026-12-06 — Dream Factory ZTE `L0` Dry-Run (`718403b0`)
+- **Time:** 2026-12-06 12:48 NZDT (UTC+13)
+- **Commit:** `718403b053360588b04a7f6a39e5403a4417d88a`
+- **Changes:** Implemented Dream Factory ZTE `L0` dry-run pipeline (`dream-factory-constitution.ts`, `dream-factory-sim.ts`, `dream-factory-harvester.ts`, `dream-factory-coordinator.ts`, `dream-factory-worktree.ts`, `dream-factory-evaluators.ts`, `dream-factory-canary.ts`, `dream-factory-orchestrator.ts`) with SQLite SIM ledger (`/srv/aletheia/data/dream-sim.sqlite`), git-worktree execution interlock, blind evaluator panel, `<15s` atomic canary rollback harness, Harness UI telemetry, and unit tests.
+
+## 2026-12-06 — Dual-Speed Obsidian Memory & Dual-Map SQLite Indexing (`88e0daad`)
+- **Time:** 2026-12-06 12:33 NZDT (UTC+13)
+- **Commit:** `88e0daad473248407a42d9bde05acd11982e7623`
+- **Changes:** Shipped dual-speed Obsidian memory (`vault-memory.ts`, `:8181` QMD fast path + deep vault index) and dual-map SQLite indexing (`aletheia-vault-index.ts`, `aletheia-code-graph.ts`, `aletheia-context-map.ts`) backing `/srv/aletheia/data/vault-graph.sqlite` and `/srv/aletheia/data/code-graph.sqlite`, plus `impact_check` tool integration and Jev screening.
+
+## 2026-12-06 — Coding Contract Upgrade, Open-Weight Tuning & Skills Parity (`01d8afc3`)
+- **Time:** 2026-12-06 12:03 NZDT (UTC+13)
+- **Commit:** `01d8afc3cfccec55efe6888cb866013912b2a996`
+- **Changes:** Upgraded `CODING_STANDARDS_CONTRACT`, tuned open-weight model routing across `aletheia-prompt-assembly.ts`, `aletheia-gateway.ts`, `aletheia-harness.ts`, and `aletheia-openai-proxy.ts`, and added live `skills/registry.json` + `SKILL.md` frontmatter parity regression tests.
+
+## 2026-12-06 — Unified Prompt Assembly, Bounded Failure Triage & Dream Counters (`89f8d7ca`)
+- **Time:** 2026-12-06 11:53 NZDT (UTC+13)
+- **Commit:** `89f8d7cad614fe2e8a26a1c1085ce954e1df53e2`
+- **Changes:** Unified deterministic prompt assembly (`aletheia-prompt-assembly.ts`), added bounded once-per-stage failure triage (`aletheia-failure-triage.ts`), wired Dream consolidation tracking (`dream-consolidations.ts`), and exposed Dream run counters in Harness UI (`HarnessInspectorTabs.tsx`, `HarnessView.tsx`).
+
+## 2026-12-06 — Mobile Talk HUD & Asynchronous Thread Naming (`ec32211a`)
+- **Time:** 2026-12-06 11:12 NZDT (UTC+13)
+- **Commit:** `ec32211a103b2d8347731274fcb664ef1303fa25`
+- **Changes:** Refined `MobileTalkHud.tsx`, `ExecutionTracePanel.tsx`, and Reader panes (`PdfReaderPane.tsx`, `ArticleReaderPane.tsx`, `ReaderZoom.tsx`), and decoupled asynchronous thread title generation (`aletheia-thread-title.ts`, `aletheia-threads.ts`) so chat completes without blocking on title naming.
+
+## 2026-12-06 — Guaranteed Tool Replies & Kanban Chat Work Tracking (`eecf67c3`)
+- **Time:** 2026-12-06 10:59 NZDT (UTC+13)
+- **Commit:** `eecf67c3037256fce5462301653541f39913a040`
+- **Changes:** Guaranteed non-empty synthesized replies after tool execution in `aletheia-gateway.ts` / `aletheia-tools.ts`, wired chat work tracking into `kanban-store.ts` and `aletheia-harness.ts`, and added `aletheia-tool-replies.test.ts`.
+
+## 2026-12-06 — Scoped Project Modes & Verified NZ Tradies Quote Drafts (`4715921c`)
+- **Time:** 2026-12-06 10:36 NZDT (UTC+13)
+- **Commit:** `4715921c688260a824f65d517ff8c0e73a0826d1`
+- **Changes:** Added scoped Project Modes (`aletheia-project-modes.ts`, `routes/project-modes.ts`, `TradiesProject.tsx`), verified NZ Tradies quote draft pipeline with PDF generation (`tradies-quotes.ts`, `tradies-quote-pdf.ts`), scoped `POLICY.md`, and baseline deployment documentation (`docs/aa-30-deployed-baseline.md`).
+
+---
+
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Changed
+- The wordmark reads `nerve` in lowercase IBM Plex Mono in every theme, the same lockup as nerve.zone and the docs. The face is self-hosted, so it no longer depends on Google Fonts (PR #444)
+
+## [1.6.0] - 2026-11-23
+
+### Highlights
+
+**Nerve has a new look.** The interface reads like a building at night. Every agent is a room and every room has a pane: electric blue while the agent works, cantaloupe while work waits on you, red when a run failed, and otherwise the agent family's own colour so you can tell whose room it is at a glance. The operator's surfaces (your turns, the composer, the editors, the login) sit on a warm plate; everything the agent does sits cool. It comes in two families, each dark and light: Workbench (Night and Paper, the default) and Night light (Night and Daylight). The fourteen community themes are retired: a saved light theme opens as Daylight and any other as Workbench Night (PR #391, PR #394).
+
+**Crons work on OpenClaw 2026.9 again.** The Crons tab now talks to the gateway's `cron.*` RPC methods, so the "Tool not available" error from the 1.5.4 known issues is gone. Listing and editing jobs no longer depends on `gateway.tools.allow` (PR #390).
+
+**The transcript keeps up with what really happened.** Runs started from Telegram, Discord or a heartbeat show live on the open session. Replies no longer vanish, repeat or get replaced when history reloads after a reconnect. Internal control turns stay out of the chat, and tool results render as results (PR #374, PR #389, PR #400, PR #403, PR #405, PR #408).
+
+**Setup and the installer are safer to run.** Setup no longer patches or restarts a local OpenClaw when the gateway lives on another host or in a container, or is reached through an SSH tunnel from a machine that runs no OpenClaw; it prints the steps to run on the gateway host instead. When this machine also runs OpenClaw, set `NERVE_GATEWAY_LOCATION=remote` for a tunneled gateway. The installer starts the service, checks that Nerve answers, and says so plainly when it does not (PR #393, PR #416, PR #419, PR #420).
+
+### Added
+- Workbench Night and Workbench Paper themes alongside Night and Daylight, with a per-agent identity colour you can pick from a session row (PR #391, PR #394)
+- Pin sessions to the top of the agents column; pins are kept per browser (PR #418)
+- Rename and delete for every session kind the gateway allows, including channel, direct, thread and ACP sessions (PR #401)
+- LaTeX math in chat with KaTeX, inline `$...$` and block `$$...$$` (PR #356)
+- Inline maps for standalone Google Maps "Embed a map" links (PR #406)
+- The command palette jumps to agents, subagents and cron sessions by name (PR #358)
+- A UI sound volume for the wake, send and cancel chimes and the completion ping; text-to-speech is unaffected (PR #399)
+- An edge swipe opens the file browser drawer on compact layouts (PR #398)
+- A performance mode that stills the logo, slows the clock ticks and pauses decorative animation (PR #387)
+- Day dividers in the transcript, an empty-room note, and tool rows that say what the tool did (PR #391)
+- Diffs for Codex `apply_patch` edits, including deletions and renames (PR #391)
+- Images the agent delivers with its reply, proxied from the gateway (PR #391)
+- OpenAI Realtime voice as the default OpenAI text-to-speech model; the socket follows `OPENAI_BASE_URL` (PR #391)
+- A live horizon behind the composer while the session works, off in performance mode (PR #391)
+- The refreshed Nerve mark in the app and the browser tab (PR #391)
+- Usage, Agent log and Events panels rebuilt in the new idiom, with per-provider rate limits (PR #391)
+- `NERVE_GATEWAY_LOCATION=local|remote` overrides setup's guess about where the gateway runs (PR #420)
+
+### Changed
+- The Tasks board, the workspace column (Memory, Crons, Config), the Settings drawer, the login page and every dialog follow the new system; `DESIGN.md` is its source of truth (PR #391)
+- The fleet pane, favicon and counts treat a failed run as failed rather than busy, and a reconnect clears statuses that may be stale (PR #391)
+- The chat header fits an iPhone SE while the agent works (PR #391)
+- Crons use the gateway's `cron.*` RPC methods; only manual runs of isolated agent-turn jobs still go through `sessions_spawn` on `/tools/invoke` (PR #390)
+- Setup classifies `GATEWAY_URL` as local or remote. For a remote gateway it leaves this machine's OpenClaw config alone and prints the changes to make on the gateway host. A loopback URL counts as remote when this machine runs no OpenClaw (PR #419, PR #420)
+- Non-root installs install and start the service through sudo, the installer waits for `/health` before it reports success, and it exits 2 with next steps when the service step fails or `/health` does not answer. If you decline the service or systemd is not running, it prints the manual start steps and can still exit 0 (PR #393)
+- Voice input no longer writes into the composer; the live transcription preview shows under your draft and the draft is kept (PR #417)
+- The model picker names the model behind the primary option, and the effort picker shows a readable label for the inherited level (PR #409, PR #413)
+- Markdown, the code editor, diff and preview highlighting and the Kanban quick view load on demand, cutting the initial bundle from 962 kB to 373 kB (PR #387)
+- The WebSocket relay and the event stream bound what they buffer per client and close a client that falls too far behind (PR #387)
+- File tree listings are paged, so very large directories load in parts instead of all at once (PR #357)
+- With a remote proxy in front of a local one, list both in `TRUSTED_PROXIES`, or every client behind the remote proxy shares one rate-limit bucket (PR #428)
+
+### Fixed
+- The Crons tab loads and saves jobs on OpenClaw 2026.9 (PR #390)
+- Final replies are kept when a hidden heartbeat turn follows them (PR #389)
+- Internal control turns (`NO_REPLY`, `HEARTBEAT_OK`, compaction and memory-flush status rows) no longer show as chat bubbles (PR #374)
+- History recovery after a reconnect anchors on transcript ids, so it no longer replaces or repeats the transcript, and messages that were not sent yet are kept (PR #400)
+- A live final that arrives late no longer shows the reply twice (PR #403, fixes #376)
+- A deleted session no longer comes back from an older refresh, and session rows carry the run status (PR #404)
+- Runs started outside Nerve show their replies and the working state on the open session without a refresh (PR #405)
+- Replies in channel and direct sessions are labelled with the agent's name, not the other person's (PR #407)
+- Tool calls run from code-mode exec scripts render as tool results instead of leaking their internal markers (PR #408)
+- Send errors, reset results and failed history reads show their text (PR #410)
+- Chat search opens collapsed rows and waits for lazily rendered text so the match is visible (PR #414, PR #415)
+- Deleting a root agent row the gateway refuses to delete no longer wipes its child sessions first (PR #392)
+- The hidden-session list stops looking for a `sessions.json` that current OpenClaw no longer writes, which logged an error every 30 seconds (PR #421)
+- Older images in a chat's history load again on current OpenClaw: the server downloads omitted images from the gateway by artifact id, and `/api/sessions/media` serves only raster image types (PR #429)
+- The Claude Code plan limits in the usage panel load on macOS again: node-pty 1.1.0 installs its `spawn-helper` without the execute bit, and Nerve now sets it before running the Claude CLI (PR #433)
+- When the GitHub release lookup fails, the updater and the version check find the newest release tag on the remote again instead of only local tags (PR #434)
+- In Tailscale Serve mode, setup uses the Serve endpoint that forwards to Nerve instead of the first one listed, so another app served through Tailscale Serve no longer ends up in `ALLOWED_ORIGINS` in place of Nerve's own origin (PR #435)
+- Setup allows the `https://` origin in Network and tailnet IP modes when HTTPS is on, so the WebSocket is no longer refused with 403 (PR #424)
+- A rate-limited login says "Too many attempts. Try again in N seconds." instead of "Unable to connect to server" (PR #425)
+- The updater rolls back when the service restart command fails, and the Update dialog says which failures roll back (PR #426)
+- Behind a reverse proxy, the client address is read from the right of `X-Forwarded-For`, the server's gateway token is injected only toward the gateway in `GATEWAY_URL`, and raw SVG files from the file browser carry a sandboxing Content-Security-Policy (PR #428)
+- Setup keeps the `.env` settings it does not manage when it rewrites the file, unless you choose Start fresh (PR #427)
+- The installer escapes paths in the generated systemd unit and launchd plist, and refuses the few paths they cannot hold before touching a running service (PR #416, fixes #396)
+- Valid workspace files are no longer rejected on macOS, where the temp directory sits behind a symlink (PR #388)
+- A failed asset request is no longer cached by the browser for a year (PR #388)
+- A background session that finishes plays one completion ping, not two (PR #388)
+- The wake-word listener starts on load when it is enabled and allowed (PR #387)
+
+### Removed
+- The Classic skin and the fourteen community themes (PR #391)
+
+### Security
+- Dependencies with published advisories are updated within their version ranges: hono 4.13.21 (fixes in the cookie, CORS, body limit, SSE and router code Nerve uses), @hono/node-server 1.19.19, ws 8.23.0, zod 4.6.7, DOMPurify 3.5.0 and Vite 7.3.8
+
+### Documentation
+- Every doc under `docs/`, `CONTRIBUTING.md` and the Kanban skill checked against the current code: every API route documented, every environment variable the server reads covered, and the install, deployment, Tailscale and troubleshooting guides matched to today's installer and setup (PR #423)
+- The README is rewritten for the new look, with fresh desktop and phone screenshots (PR #430)
+
+## [1.5.4] - 2026-10-06
+
+### Highlights
+
+**Nerve connects to current OpenClaw again.** OpenClaw gateways now require connect protocol v4, so Nerve 1.5.3 failed with "Auth failed: protocol mismatch". The browser and server connections both negotiate v4 now (PR #367, fixes #361, #368, #380).
+
+**Replies stream live again on OpenClaw 2026.9.** Replies no longer freeze after the first few characters, interim replies show up in order while the agent is still working, and ordinary event traffic no longer triggers repeated history reloads mid-stream (#334).
+
+### Added
+- Slash command autocomplete in chat, with grouping and argument hints (PR #322)
+- Markdown rendering for Kanban task descriptions and results (PR #352)
+
+### Fixed
+- Gateway connections negotiate protocol v4, which current OpenClaw gateways require (PR #367)
+- Chat streaming follows the protocol v4 delta contract, so replies render live instead of jumping to the full text at the end (#334)
+- Interim replies sent mid-turn appear before the final answer instead of after it, and are no longer dropped during history reconciliation (#334)
+- The thinking state starts as soon as a run begins on gateways that no longer send a `started` chat event (#334)
+- Exec approval requests appear in the agent log again, matching the gateway's `exec.approval.requested` event
+- `npm run setup` no longer crashes when the gateway token is stored as a SecretRef, and resolves env and file references where it can (#379)
+- Setup respects `OPENCLAW_CONFIG_PATH` and adds a remote `GATEWAY_URL` host to `WS_ALLOWED_HOSTS` automatically (PR #316, PR #350)
+- Connections recover cleanly when a reload interrupts the handshake (PR #326)
+- Local Whisper uses the Vulkan GPU backend on Linux, with cgroup-aware thread counts and an ICD manifest fallback (PR #319, PR #348)
+- Invalid transcript costs no longer skew usage totals (PR #317)
+- Mobile dropdowns no longer click through to the element underneath (PR #310)
+- The file browser has a mobile fallback for PDFs (PR #315)
+
+### Known issues
+- On OpenClaw 2026.9 the Crons tab cannot load, because the gateway's HTTP tool endpoint denies the automations tool by default. A fix is planned for 1.6.0.
+
+### Documentation
+- Clarified the remote deployment topology and added `next` branch install instructions (PR #205, PR #332)
+
+## [1.5.3] - 2026-04-21
+
+### Highlights
+
+**Workspace context is much more usable inside chat.** Nerve can now add files and directories to chat, open rendered markdown documents in-app, and follow configurable workspace path links and aliases directly from messages or docs (PR #239, PR #248, PR #271, PR #273, PR #288).
+
+**File browsing works better on real devices.** The file browser now supports in-app PDF viewing, moves compact actions into kebab menus, and handles touch long-press context menus more reliably on mobile (PR #254, PR #299, PR #303, PR #307).
+
+**Session visibility got less confusing.** Spawned child sessions survive refreshes, channel sessions show up in the agent sidebar, root agent labels derive more reliably from identity, and orphaned agent sessions no longer disappear from the tree (PR #226, PR #236, PR #259, PR #297).
+
+**Uploads and shell controls got cleaner.** The paperclip is now the primary upload flow, attachments use a canonical upload reference contract, and the command palette has clearer launchers and visibility toggles across desktop and mobile layouts (PR #229, PR #231, PR #291, PR #292, PR #293).
+
+### Added
+- In-app PDF viewing with file type checks in the file browser (PR #254)
+- An in-app bead viewer with context-safe bead links (PR #275)
+- Configurable workspace path links plus `CHAT_PATH_LINKS` alias mapping for chat references (PR #239, PR #288)
+- File-tree actions to add individual files or whole directories to chat (PR #271, PR #273)
+- A hidden-workspace-entries toggle for the workspace panel (PR #274)
+- Support for adaptive thinking selection in the UI (PR #302)
+
+### Changed
+- The paperclip is now the primary upload entry point in chat (PR #231)
+- Workspace markdown documents now render in a dedicated navigable document view instead of forcing raw file reads (PR #248)
+- Compact file-browser actions now live behind kebab menus to reduce accidental taps and visual noise (PR #307)
+- The command palette now has clearer launchers, mobile entry points, and visibility controls (PR #291, PR #292, PR #293)
+- Built-in Kanban can now be disabled from settings while remaining enabled by default for existing installs (PR #242)
+- The updater now surfaces a copy-paste command during update flows for easier manual recovery (PR #295)
+
+### Fixed
+- Spawned child sessions now remain visible after refresh instead of disappearing from the sidebar (PR #226)
+- Uploaded user images now survive history reconciliation correctly (PR #220)
+- The workspace watcher again refreshes config changes and restores workspace labels correctly (PR #261, PR #284)
+- Local chat path link configuration now self-heals safer defaults, and inline workspace references replay correctly after follow-up renders (PR #267, PR #285)
+- Session roots now derive stable labels from identity, keep inherited effort labels after reload, and continue showing channel and orphaned sessions in the sidebar (PR #236, PR #257, PR #259, PR #297)
+- Kanban assigned execution now falls back to the full session list when needed instead of dropping valid targets (PR #287)
+- Panel dividers stay interactive when the sidebar is collapsed, and resizable panel lint regressions are cleaned up (PR #281, PR #289)
+- ArrowUp history recall, untrusted system event parsing, and nested edit diff rendering all behave correctly in chat again (PR #278, PR #280, PR #308)
+- The server-side upload config endpoint is available again, and subagent lifecycle handling now lives on the server for more reliable spawn cleanup (PR #247, PR #265)
+- Tailscale serve docs and examples now use valid command syntax again (PR #276, PR #277)
+
+### Documentation
+- Refreshed local setup wording in the README to better match current install expectations
+
+## [1.5.2] - 2026-03-30
+
+### Highlights
+
+**Kanban execution now matches the real session tree.** Assigned tasks launch as real child sessions beneath the selected assignee root, task completion and failures report back to the parent root, and background root notifications no longer misfire while those updates land (PR #198).
+
+**Remote and hybrid installs are less brittle.** Nerve now supports remote-gateway installation up front via `--gateway-url`, resolves gateway RPC origins from public config for remote workspace access, and explains missing cron capability with a clear remediation path instead of a dead-end warning (PR #181, PR #197, PR #200).
+
+**Session and agent state are less misleading.** The model picker now reflects the active OpenClaw config, duplicate root-agent creation correctly registers suffixed agents in `openclaw.json`, direct-message sessions nest under the correct agent root, and the main root label stays canonical (PR #174, PR #185, PR #192, PR #196).
+
+**Docs and setup guidance caught back up to reality.** AI setup docs landed, setup now prints the right deployment guide links, and stale operator docs were refreshed to match the current runtime and installer behavior (PR #179, PR #182, PR #191).
+
+### Added
+- Installer support for `--gateway-url` so Nerve can target a remote gateway from first boot (PR #181)
+- AI agent setup docs and a raw install contract for agent-driven installs (PR #182)
+- A dedicated `GET /api/kanban/tasks/:id` endpoint for direct Kanban task lookup by id (PR #176)
+- An assignee picker for Kanban task forms so users no longer need to enter raw assignee values manually (PR #203)
+- Support for custom board column keys via board config (PR #173)
+- Shebang-based syntax highlighting for extensionless executable files (PR #190)
+
+### Changed
+- Setup now prints deployment guide links after configuration so operators can jump straight to the right topology docs (PR #179)
+- Setup now ensures `sessions_spawn` is allowlisted alongside the other required gateway tools for Kanban execution on current OpenClaw builds (PR #159)
+- Model selection now comes from the active OpenClaw config instead of Nerve-side fallback lists (PR #174)
+- Chat input helper text now points users at the command palette more clearly (PR #175)
+
+### Fixed
+- Skills API parsing now falls back to structured stderr JSON output when tools emit machine-readable results there (PR #161)
+- Sidebar session tree cleanup: only real roots are shown, direct-message sessions nest under their owning agent root, and `agent:main:main` always renders with a canonical label (PR #177, PR #185, PR #196)
+- Session selection click targets are more forgiving thanks to a small hover delay that reduces accidental steals while moving through the tree (PR #187)
+- Duplicate root-agent creation now registers the correct suffixed agent in `openclaw.json` so config, workspace, and session roots stay aligned (PR #192)
+- Assigned Kanban tasks now launch as real child sessions, clean up orphaned child sessions on partial launch failures, and report completion back to the parent root that owns the work (PR #198)
+- Background top-level root updates now set unread state correctly and only ping on terminal events (PR #198)
+- Remote-workspace gateway RPC now derives its request origin from public config instead of hardcoded loopback values, fixing hybrid/cloud `origin not allowed` failures (PR #200)
+
+### Documentation
+- Added AI setup docs and refreshed stale repo docs so installation, deployment, configuration, and troubleshooting guidance line up with the current runtime (PR #182, PR #191)
+
+## [1.5.1] - 2026-03-25
+
+### Fixed
+- Restored the browser websocket auth identity to `webchat-ui` so remote deployments do not trip the gateway's stricter Control UI device-identity requirement on non-secure page origins. This fixes the 1.5.0 login failure reported by users connecting to remote gateway endpoints from plain remote HTTP Nerve pages.
+
+## [1.5.0] - 2026-03-25
+
+### Highlights
+
+**Workspace context now follows the owning top-level agent**. File browser state, Memory, Config, and Skills now switch with the selected top-level agent instead of leaking across agents, and dirty editor tabs now block cross-agent switches with an explicit save / discard / cancel choice (PR #123).
+
+**Agent runtime flows got tighter**. Subagents can now choose whether they stay visible after one-shot runs, subagent deletion is more reliable, the model catalog waits longer on cold starts so configured Codex and other models are more likely to appear in the spawn dialog, and remote or sandboxed workspace access now falls back cleanly through the gateway when local filesystem access is unavailable (PR #119, PR #120, PR #124, PR #145).
+
+**Voice and readability both moved forward**. Xiaomi MiMo joins as a first-class TTS provider, the new global font size control now reaches more of the UI, and small-screen inputs keep a fixed 16px size to avoid mobile auto-zoom regressions (PR #128, PR #129, PR #130).
+
+**Installer, setup, and execution hardening all moved up a notch**. Tailscale setup now supports distinct IP and Serve flows, wake word is disabled on mobile web, setup defaults are stricter around device approval and can infer the agent name from local metadata, and kanban reruns now keep stable identifiers without stale completion state leaking across runs (PR #116, PR #118, PR #122, PR #141, PR #143, PR #151).
+
+**Workspace navigation got smoother**. Markdown and chat workspace path references can now resolve and reveal files safely in the file browser, with follow-up fixes for missing-path semantics and refreshed open handlers (PR #148, PR #149).
+
+### Added
+- Tailscale IP and Tailscale Serve setup flows in the installer, with matching installer-step documentation (PR #116)
+- An **After run** selector for one-shot subagents, with **Keep** and **Delete** cleanup options (PR #120)
+- **Font size setting** in Appearance settings, adjustable from 10px to 24px via dropdown, stored in `localStorage`, and applied instantly via a CSS custom property (PR #128)
+- **Xiaomi MiMo** as a first-class TTS provider, including API key plumbing, server-side synthesis support, and Audio settings controls for model, voice, and style (PR #129)
+- **Gateway RPC fallback for remote and sandboxed workspace access**, including a sandboxed-workspace notice in the Memory panel when local filesystem access is unavailable (PR #145)
+- **Safe workspace path resolve and reveal** from markdown and chat references into the file browser (PR #148)
+
+### Changed
+- Workspace scope is now derived from the owning top-level agent, including when viewing subagent sessions (PR #123)
+- File browser tabs, selection state, drafts, Memory, Config, and Skills now persist per top-level agent instead of globally (PR #123)
+- Cross-agent workspace switches now show **Save and switch**, **Discard and switch**, or **Cancel** when dirty editor tabs exist (PR #123)
+- Model catalog fetches now allow a longer cold-start timeout before giving up, so configured Codex and other models appear more reliably in the spawn dialog (PR #124)
+- Mobile web now disables wake word and points users to manual mic activation instead (PR #118)
+- Right sidebar resizing now allows a narrower minimum width (PR #122)
+- Cron list and dialog typography now fully follows the global font size system, with the remaining fixed pixel sizes converted to `rem` units (PR #130)
+- Setup defaults now infer `AGENT_NAME` from local identity metadata when the value is not already explicitly set (PR #151)
+
+### Fixed
+- Subagent session deletion no longer fails on the Nerve side when the gateway closes a proxied WebSocket normally during delete flows (PR #119)
+- Agent-scoped workspace switching no longer leaks same-path editor state, save toasts, watcher refreshes, or async file reads across top-level agents (PR #123)
+- Tailscale origin handling is more robust during setup and follow-up gateway patching (PR #116)
+- Small-screen text inputs now stay at 16px so mobile browsers do not auto-zoom the composer and settings controls after font size changes (PR #130)
+- Older top-level agent chats stay visible in the sidebar instead of disappearing once they fall outside the recent-activity query window (PR #134)
+- Kanban runtime data now lives under `${NERVE_DATA_DIR:-~/.nerve}/kanban`, and legacy installs automatically migrate data from old `server-dist/data/kanban` or `server/data/kanban` locations on first run (PR #135)
+- Setup no longer attempts to approve malformed pending device request IDs, and gateway auth validation now uses a working token probe during defaults and check flows (PR #141)
+- Kanban run completion now accepts stable child identifiers, ignores stale client `run` patches, stops stale pollers after reruns, and normalizes spawn session aliases consistently (PR #143)
+- Remote and sandboxed workspace gateway fallback now authenticates correctly with device identity in real OpenShell-style deployments (PR #145)
+- Workspace path resolve now returns `404` for safe missing targets, and markdown file-link handlers refresh when workspace path callbacks change (PR #149)
+
+### Documentation
+- Added a dedicated Tailscale guide for existing installs, linked from the docs index and configuration docs (PR #117)
+- Refreshed the API, architecture, configuration, troubleshooting, and changelog docs to match agent-scoped workspace behavior and newer gateway and file APIs (PR #126)
+- Rewrote the README around current positioning, capabilities, install flow, and embedded demo video, with follow-up formatting and video asset fixes (PR #136)
+
+---
+
+## [1.4.9] — 2026-03-18
+
+### Highlights
+
+**Multi-agent support expanded** — Nerve now supports multiple top-level agents, making multi-agent workflows less awkward and more flexible (PR #111).
+
+**Installer and startup flow hardened** — setup and service startup are now more resilient around edge cases and failure paths (PR #115).
+
+**UX got a broad polish pass** — cron runs, session surfacing, mobile responsiveness, and chat chrome all got tighter and more usable on real screens (PR #112, PR #113, PR #114).
+
+### Added
+- Custom workspace root support via `FILE_BROWSER_ROOT` (PR #92, thanks @jamesjmartin)
+- Server-side token injection for trusted clients (PR #109, thanks @jamesjmartin)
+- Support for multiple top-level agents (PR #111)
+
+### Changed
+- File browser now collapses responsively on mobile layouts (PR #96, thanks @jamesjmartin)
+- Shell, responsive layout, and Kanban UX refined (PR #108)
+- Cron runs, session surfacing, and general UX polished (PR #112)
+- Mobile responsiveness and connect dialog behavior hardened (PR #113)
+- Mobile chat header toggle added for smaller screens (PR #114)
+- Installer edge cases and service startup paths hardened (PR #115)
+- Composer actions aligned to the textarea baseline
+- Docs refreshed for the current gateway auth flow
+
+### Fixed
+- Inotify exhaustion prevented, with better WebSocket reconnect and subagent visibility (PR #102, thanks @DerrickBarra)
+- Invalid paths evicted from the file tree cache (PR #105, thanks @jamesjmartin)
+- Session model transcript 404s avoided (PR #107, thanks @DerrickBarra)
+- Gateway trust boundary and connection auto-connect behavior corrected
+- Infinite reconnect loops on auth failure prevented
+- `Ctrl+B` shortcut handling restored
+- `install.sh` execute permission restored
+- Connect dialog overflow fixed on smaller screens
+- Markdown list markers restored in chat bubbles
+- Operator messages now render right-aligned in chat while keeping message text left-aligned
+
+---
+
+## [1.4.8] — 2026-03-04
+
+### Highlights
+
+**Voice input overhauled** — Free voice input modes improved with better finalization, shortened wake/send chimes, and reduced mic delay from 800ms to 370ms to stop clipping the first word. English phrase fallback no longer bleeds into non-English sessions.
+
+**Kanban skill bundled** — `nerve-kanban` skill now auto-installs during setup. Agents can use the kanban skill to manage the Nerve task board directly: create tasks, move columns, update status, all through natural conversation.
+
+### Added
+- Bundled `nerve-kanban` skill with auto-install during setup (PR #83)
+- Improved free voice input modes and finalization (PR #80)
+
+### Fixed
+- File browser no longer overwrites dirty editor content when re-opening an already-open file (PR #85)
+- Infinite scroll no longer stalls after loading older messages (PR #86)
+- `groupToolMessages` and `mergeFinalMessages` no longer mutate shared React state objects (PR #86)
+- Chat message sends use atomic state updates to prevent race conditions with streaming events (PR #86)
+- Stale WebSocket `onclose` handlers no longer kill active connections during reconnect (PR #87)
+- TTS voice flag resets on session switch, preventing phantom auto-speak in new sessions (PR #88)
+- TTS config fetch/save now checks response status before parsing JSON (PR #88)
+- TTS audio fetch includes credentials for cookie-based auth (PR #88)
+- Voice phrase editor uses stable keys instead of array indices, fixing stale input values on delete (PR #88)
+- ConfirmDialog Enter key no longer fires confirm when Cancel is focused (PR #89)
+- Dockerfile and Makefile syntax highlighting works correctly in the file browser (PR #89)
+- Theme switch no longer reloads the highlight.js stylesheet redundantly (PR #89)
+- Updater rollback now completes before releasing the lock (PR #90)
+- `.env` parser strips surrounding quotes from values (PR #90)
+- Image compression rejects oversized output instead of silently exceeding the WebSocket payload limit (PR #90)
+- Kanban drag-and-drop no longer crashes if a task is deleted by a concurrent refresh (PR #90)
+- Duplicate task execution is rejected with 409 instead of spawning a second agent session (PR #90)
+- Shortened wake and send voice chimes and reduced post-wake mic delay from 800ms to 370ms to prevent first-word clipping (PR #91)
+- File browser wrapper has proper height constraint for vertical scroll (PR #84)
+- Kanban config migration backfills missing fields (PR #82)
+- English phrase fallback no longer merges into non-English sessions (PR #81)
+
+---
+
+## [1.4.7] — 2026-03-03
+
+### Changed
+- Added a **Live Transcription Preview** toggle in Audio settings so browser interim transcript rendering can be enabled/disabled per user (PR #78)
+- Fresh defaults for local Whisper STT now use multilingual `base` across installer, server fallback, and fresh UI state (PR #78)
+- Installer Whisper bootstrap now resolves and normalizes `WHISPER_MODEL` from `.env` (supports quotes/comments/aliases like `tiny`, `base`, `small` and `.en` variants) (PR #78)
+
+### Fixed
+- Edge TTS voice now auto-switches on language change and validates language-compatible voice overrides to prevent language/voice mismatch (PR #78)
+- English custom `en-*` Edge voice overrides are preserved during auto-reconcile; server-side English override detection is now gender-aware (PR #78)
+- Local Whisper model management now cancels stale model downloads and syncs active server model state on startup (PR #79)
+
+---
+
+## [1.4.6] — 2026-03-03
+
+### Added
+- Live interim transcription preview in chat input during voice recording (PR #75)
+- OpenAI TTS voice options expanded to all 13 supported voices (PR #72)
+- Voice interaction sounds upgraded from oscillator beeps to custom MP3 effects (PR #70)
+
+### Changed
+- System notifications in chat now render as collapsible strips (PR #69)
+- Kanban task IDs and session labels are now human-readable (PR #67)
+
+### Fixed
+- Voice audio playback quality improvements (PR #74)
+- Chat panel remains mounted during tab switches to avoid voice/session disruption (PR #71)
+- Chat keydown handling now safely guards IME composition input (PR #68)
+
+---
+
+## [1.4.5] — 2026-03-01
+
+### Added
+- **Task board** with full kanban workflow: drag-and-drop, agent execution, proposals, SSE live updates, board configuration, and audit log (PR #61)
+- **Gateway restart button** in the top bar for one-click gateway restarts (PR #49 by @jamesjmartin)
+- **File browser operations**: rename, move, trash, and restore files from the workspace panel (PR #44)
+- Deployment guides for three topology scenarios: localhost, LAN/tailnet, and public cloud (PR #60)
+- Updater now resolves the latest published GitHub release instead of defaulting to master HEAD (PR #45)
+
+### Fixed
+- Server build (`build:server`) now included in `npm run build`; `npm run prod` runs both builds (PR #47 by @jamesjmartin)
+- Memory collapse toggle: first click to expand no longer silently ignored due to key mismatch and nullish default (PR #62 by @jamesjmartin)
+- Kanban board columns scroll vertically when tasks overflow viewport (PR #63)
+- Switching TTS provider no longer sends the previous provider's model ID, which caused 400 errors
+
+### Contributors
+- **@jamesjmartin** -- build fix (#47), gateway restart button (#49), memory toggle fix (#62)
+
+---
+
+## [1.4.3] — 2026-02-27
+
+### Added
+- Update-available badge in status bar with server-side version check (PR #31)
+- Cron UX rework: "When done" framing, auto-detected channels, context-aware placeholders (PR #32)
+- WS proxy and SSE connections tagged with unique IDs for structured logging
+- WS keepalive pings (30s) prevent silent connection drops during idle
+- Connection close logs include duration and message counts
+- Installer detects port conflicts before writing config (closes #38)
+
+### Fixed
+- Gateway token removed as login password, login-only scrypt hash (PR #33)
+- Login rate limit tightened to 5 req/min (PR #33)
+- Server refuses to start network-exposed without auth (PR #33)
+- WS proxy path/port validation prevents proxying to arbitrary hosts (PR #33)
+- TTS fallback now works for non-Latin scripts (PR #33)
+- WS proxy challenge-nonce timing race causing failed device identity injection
+- Config mutations via typed updateConfig() instead of unsafe direct writes
+- ChatContext render loops from unmemoized hook return values
+- AudioContext singleton prevents competing audio contexts during voice input
+- STT sync race where recognition started before audio context was ready
+- Gateway reconnect no longer killed by stale keepalive state
+- Installer traps for cleanup, build rollback on failure
+- Cron delivery-only failures show warning instead of error (PR #32)
+
+### Changed
+- ChatContext split into 4 composable hooks (useChatMessages, useChatStreaming, useChatRecovery, useChatTTS)
+- Normalized config references across .env.example, README, and CONFIGURATION.md
+
+---
+
+## [1.4.0] — 2026-02-26
+
+### Added
+- **`nerve update` command** — git-based updater with automatic rollback. Supports `--dry-run`, `--version`, `--rollback`, `--no-restart`, and `--verbose` flags. See [docs/UPDATING.md](docs/UPDATING.md).
+- Memory filenames are no longer restricted to `YYYY-MM-DD.md` format — any safe filename is accepted (PR #29).
+
+### Fixed
+- `git checkout` during updates now uses `--force` to handle dirty working trees.
+- `/api/version` endpoint is now public (required for updater health checks with auth enabled).
+
+---
+
+## [1.3.0] — 2026-02-18
+
+### Added
+- Multilingual voice control across 12 languages: `en`, `zh`, `hi`, `es`, `fr`, `ar`, `bn`, `pt`, `ru`, `ja`, `de`, `tr`.
+- Language and phrase APIs for runtime voice configuration:
+  - `GET/PUT /api/language`
+  - `GET /api/language/support`
+  - `GET/PUT /api/transcribe/config`
+  - `GET /api/voice-phrases`
+  - `GET /api/voice-phrases/status`
+  - `GET/PUT /api/voice-phrases/:lang`
+- Event-driven realtime chat streaming pipeline (PR #16): direct WebSocket-driven chat updates, reduced transcript polling, and recovery-aware rendering.
+- Mutex-protected env writer (`server/lib/env-file.ts`) to serialize `.env` updates.
+
+### Changed
+- Voice language is now explicit (auto-detect removed from UI flow).
+- Default/fallback language behavior is English (`en`) for missing/invalid values.
+- Primary env key is now `NERVE_LANGUAGE` (legacy `LANGUAGE` remains a read fallback).
+- Wake phrase behavior is single-primary-phrase per language (custom phrase takes precedence).
+- Settings categories are now `Connection`, `Audio`, and `Appearance`.
+- Voice phrase overrides now persist as runtime state at `~/.nerve/voice-phrases.json` (configurable via `NERVE_VOICE_PHRASES_PATH`).
+- Local STT default model is now multilingual `tiny`.
+- Chat rendering now prefers event-first WebSocket updates instead of periodic full-history polling (PR #16).
+- Setup/config flow now uses one bundled consent prompt for OpenClaw gateway config patches, including `gateway.tools.allow` updates for cron management (PR #15).
+- UI is now fully responsive across desktop, tablet, and mobile with adaptive small-screen navigation and controls (PR #24).
+
+### Fixed
+- Unicode-safe stop/cancel matching for non-Latin scripts (removed brittle `\b` behavior).
+- Reduced Latin stop-phrase false positives inside larger words.
+- Wake phrase edits now apply immediately in-session (no page refresh required).
+- Edge TTS SSML locale now derives from selected voice locale (not hardcoded `en-US`).
+- Improved 4xx/5xx separation for language/transcribe config update failures.
+- Improved voice-phrase modal reliability (load/save error handling and request-abort race handling).
+- Accessibility: icon-only remove-phrase controls now include accessible labels.
+- `ws-proxy` now enriches `PATH` before `openclaw` CLI calls, fixing restricted RPC methods under nvm/systemd environments (PR #12).
+- Session and memory row actions are now reliably accessible on touch devices (no hover-only dependency) (PR #24).
+
+### Documentation
+- Updated API, architecture, configuration, troubleshooting, installer notes, and README to match multilingual voice behavior and runtime config.
+- Removed internal planning notes from public docs.

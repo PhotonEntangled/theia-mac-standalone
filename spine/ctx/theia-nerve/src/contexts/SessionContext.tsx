@@ -1,0 +1,1088 @@
+/* eslint-disable react-refresh/only-export-components -- hook intentionally co-located with provider */
+import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
+import { useGateway } from './GatewayContext';
+import { useSettings } from './SettingsContext';
+import { getSessionKey, type Session, type AgentLogEntry, type EventEntry, type GatewayEvent, type EventPayload, type AgentEventPayload, type ChatEventPayload, type ContentBlock, type SessionsListResponse, type ChatHistoryResponse, type ChatMessage, type GranularAgentState } from '@/types';
+import { playPing } from '@/features/voice/audio-feedback';
+import { describeToolUse } from '@/utils/helpers';
+import { HeartbeatRuns } from '@/features/chat/operations/heartbeatRuns';
+import { buildSessionTree } from '@/features/sessions/sessionTree';
+import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
+import { unpinSessions } from '@/features/sessions/pinnedSessions';
+import {
+  buildAgentRootSessionKey,
+  extractIdentityName,
+  getAgentRegistrationName,
+  getRootAgentSessionKey,
+  getSessionDisplayLabel,
+  getTopLevelAgentSessions,
+  isSubagentSessionKey,
+  isTopLevelAgentSessionKey,
+  pickDefaultSessionKey,
+  getRootAgentId,
+} from '@/features/sessions/sessionKeys';
+
+const BUSY_STATES = new Set(['running', 'thinking', 'tool_use', 'delta', 'started']);
+const IDLE_STATES = new Set(['idle', 'done', 'error', 'final', 'aborted', 'completed']);
+const TERMINAL_PING_DEDUP_MS = 5_000;
+
+// Use the full session list for the sidebar so older root chats stay visible.
+const FULL_SESSIONS_LIMIT = 1000;
+const MAIN_SESSION_KEY = 'agent:main:main';
+const SESSIONS_SPAWNED_LIMIT = 500;
+/** How long a reported missing sessions.json holds before the hidden cron list is asked again. */
+const HIDDEN_STORE_RECHECK_MS = 5 * 60_000;
+
+// A refresh keeps a row's old object unless one of these differs, so every field the agents
+// column, the fleet pane and the session info panel read has to be here (run state included).
+const DIFFED_SESSION_FIELDS = [
+  'state', 'agentState', 'status', 'busy', 'processing', 'updatedAt',
+  'totalTokens', 'inputTokens', 'outputTokens', 'contextTokens', 'model', 'thinking', 'thinkingLevel', 'thinkingDefault',
+  'label', 'displayName', 'channel', 'parentSessionKey', 'parentId',
+] as const satisfies readonly (keyof Session)[];
+
+export type SubagentCleanupMode = 'keep' | 'delete';
+
+export interface SpawnSessionOpts {
+  kind: 'root' | 'subagent';
+  task: string;
+  model?: string;
+  thinking?: string;
+  label?: string;
+  cleanup?: SubagentCleanupMode;
+  agentName?: string;
+  parentSessionKey?: string;
+}
+
+interface SessionContextValue {
+  sessions: Session[];
+  sessionsLoading: boolean;
+  currentSession: string;
+  setCurrentSession: (key: string) => void;
+  busyState: Record<string, boolean>;
+  agentStatus: Record<string, GranularAgentState>;
+  unreadSessions: Record<string, boolean>;
+  markSessionRead: (key: string) => void;
+  abortSession: (sessionKey: string) => Promise<void>;
+  refreshSessions: () => Promise<void>;
+  deleteSession: (sessionKey: string) => Promise<void>;
+  spawnSession: (opts: SpawnSessionOpts) => Promise<void>;
+  renameSession: (sessionKey: string, label: string) => Promise<void>;
+  updateSession: (sessionKey: string, updates: Partial<Session>) => void;
+  agentLogEntries: AgentLogEntry[];
+  eventEntries: EventEntry[];
+  agentName: string;
+}
+
+const SessionContext = createContext<SessionContextValue | null>(null);
+
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const { connectionState, rpc, subscribe } = useGateway();
+  const { soundEnabled } = useSettings();
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [currentSession, setCurrentSessionRaw] = useState('');
+  const [agentLogEntries, setAgentLogEntries] = useState<AgentLogEntry[]>([]);
+  const [eventEntries, setEventEntries] = useState<EventEntry[]>([]);
+  const [agentStatus, setAgentStatus] = useState<Record<string, GranularAgentState>>({});
+  const [agentName, setAgentName] = useState('Agent');
+  const [defaultAgentWorkspaceRoot, setDefaultAgentWorkspaceRoot] = useState<string | null>(null);
+  const [rootIdentityNames, setRootIdentityNames] = useState<Record<string, string>>({});
+  const [rootIdentityMisses, setRootIdentityMisses] = useState<Record<string, true>>({});
+  const [unreadSessionKeys, setUnreadSessionKeys] = useState<Set<string>>(new Set());
+  const unreadSessionKeysRef = useRef(unreadSessionKeys);
+  const soundEnabledRef = useRef(soundEnabled);
+  const logStateRef = useRef<Record<string, boolean>>({});
+  const toolSeenRef = useRef<Map<string, number>>(new Map());
+  const terminalPingSeenRef = useRef<Map<string, number>>(new Map());
+  const doneTimeoutsRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const delayedRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const missingSessionRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  // Refreshes overlap (events, the poll, spawn and delete all start one). Each takes a number when it
+  // starts; one that answers after a later refresh has landed is an older snapshot and is dropped, and
+  // one that started before a delete landed leaves the deleted rows out (key -> refreshes started by then).
+  const deletedBeforeRefreshRef = useRef(new Map<string, number>());
+  const refreshStartedRef = useRef(0);
+  const refreshLandedRef = useRef(0);
+  const [heartbeatRuns] = useState(() => new HeartbeatRuns());
+
+  // Derive busyState from agentStatus for backward compatibility. A failed run is over, not busy.
+  const busyState = useMemo(() => {
+    const result: Record<string, boolean> = {};
+    for (const [key, state] of Object.entries(agentStatus)) {
+      result[key] = state.status !== 'IDLE' && state.status !== 'DONE' && state.status !== 'ERROR';
+    }
+    return result;
+  }, [agentStatus]);
+  
+  // Derive unreadSessions as a stable Record<string, boolean> for consumers
+  const unreadSessions = useMemo(() => {
+    const result: Record<string, boolean> = {};
+    for (const key of unreadSessionKeys) {
+      result[key] = true;
+    }
+    return result;
+  }, [unreadSessionKeys]);
+
+  useEffect(() => {
+    unreadSessionKeysRef.current = unreadSessionKeys;
+  }, [unreadSessionKeys]);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  const markSessionRead = useCallback((key: string) => {
+    if (!unreadSessionKeysRef.current.has(key)) return;
+    const next = new Set(unreadSessionKeysRef.current);
+    next.delete(key);
+    unreadSessionKeysRef.current = next;
+    setUnreadSessionKeys(next);
+  }, []);
+
+  const setCurrentSession = useCallback((key: string) => {
+    currentSessionRef.current = key;
+    setCurrentSessionRaw(key);
+    markSessionRead(key);
+  }, [markSessionRead]);
+
+  // Cron sessions read from the gateway's sessions.json, for older gateways that leave them out
+  // of sessions.list. Current OpenClaw writes no such file and lists cron sessions itself; when
+  // the server reports the file missing and this page has never found it, it asks again only
+  // every few minutes, in case an older gateway creates the file later. A file it has read
+  // before is only briefly missing (an older gateway rewriting it), so that keeps being asked
+  // on every refresh.
+  const hiddenStoreMissingAtRef = useRef<number | null>(null);
+  const hiddenStoreSeenRef = useRef(false);
+  // Only the newest answer may start or end the pause: an older "missing" landing after a newer
+  // "found" must not hide the file's cron sessions for five minutes.
+  const hiddenRequestSeqRef = useRef(0);
+  const fetchHiddenCronSessions = useCallback(async (activeMinutes: number, limit: number): Promise<Session[]> => {
+    // Once any answer has found the file, nothing pauses: that answer may have landed after a
+    // newer "missing" one had already started the pause.
+    const missingAt = hiddenStoreMissingAtRef.current;
+    // A monotonic clock, so a system clock change cannot stretch the pause
+    if (!hiddenStoreSeenRef.current && missingAt !== null && performance.now() - missingAt < HIDDEN_STORE_RECHECK_MS) return [];
+    const seq = ++hiddenRequestSeqRef.current;
+    try {
+      const params = new URLSearchParams({
+        activeMinutes: String(activeMinutes),
+        limit: String(limit),
+      });
+      const res = await fetch(`/api/sessions/hidden?${params.toString()}`);
+      if (!res.ok) return [];
+      const data = await res.json() as { ok?: boolean; sessions?: Session[]; storeMissing?: boolean };
+      if (!data.storeMissing) hiddenStoreSeenRef.current = true;
+      if (seq === hiddenRequestSeqRef.current) {
+        hiddenStoreMissingAtRef.current = data.storeMissing && !hiddenStoreSeenRef.current ? performance.now() : null;
+      }
+      return Array.isArray(data.sessions) ? data.sessions : [];
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const mergeSessionLists = useCallback((primary: Session[], supplemental: Session[]): Session[] => {
+    if (supplemental.length === 0) return primary;
+    const merged = [...primary];
+    const seen = new Set(primary.map(getSessionKey));
+    for (const session of supplemental) {
+      const key = getSessionKey(session);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      merged.push(session);
+    }
+    return merged;
+  }, []);
+
+  // Fetch agent name from server-info on mount
+  useEffect(() => {
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const res = await fetch('/api/server-info', { signal: controller.signal });
+        if (!res.ok) return;
+        const data = await res.json() as { agentName?: string; defaultAgentWorkspaceRoot?: string | null };
+        if (data.agentName) {
+          setAgentName(data.agentName);
+        }
+        setDefaultAgentWorkspaceRoot(
+          typeof data.defaultAgentWorkspaceRoot === 'string' && data.defaultAgentWorkspaceRoot.trim()
+            ? data.defaultAgentWorkspaceRoot
+            : null,
+        );
+      } catch (err) {
+        if (err instanceof Error && err.name !== 'AbortError') {
+          // silent fail - use default
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, []);
+  const sessionsRef = useRef(sessions);
+  
+  // Update refs in effect to avoid render-time mutations
+  useEffect(() => {
+    const rootAgentIds = Array.from(new Set(
+      sessions
+        .map((session) => getSessionKey(session))
+        .filter(isTopLevelAgentSessionKey)
+        .map((sessionKey) => getRootAgentId(sessionKey))
+        .filter((rootId): rootId is string => Boolean(rootId) && rootId !== 'main'),
+    )).filter((rootId) => !rootIdentityNames[rootId] && !rootIdentityMisses[rootId]);
+
+    if (rootAgentIds.length === 0) return;
+
+    const controller = new AbortController();
+    void Promise.all(rootAgentIds.map(async (rootId) => {
+      try {
+        const params = new URLSearchParams({ agentId: rootId });
+        const res = await fetch(`/api/workspace/identity?${params.toString()}`, { signal: controller.signal });
+        if (!res.ok) return null;
+        const data = await res.json() as { ok?: boolean; content?: string };
+        const identityName = typeof data.content === 'string' ? extractIdentityName(data.content) : null;
+        if (identityName) return { rootId, identityName, kind: 'hit' as const };
+        return { rootId, kind: 'miss' as const };
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return null;
+        return null;
+      }
+    })).then((results) => {
+      if (controller.signal.aborted) return;
+      const resolved = results.filter((result): result is NonNullable<typeof result> => Boolean(result));
+      if (resolved.length === 0) return;
+
+      setRootIdentityMisses((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const result of resolved) {
+          if (result.kind === 'hit') {
+            if (!next[result.rootId]) continue;
+            delete next[result.rootId];
+            changed = true;
+            continue;
+          }
+          if (next[result.rootId]) continue;
+          next[result.rootId] = true;
+          changed = true;
+        }
+        return changed ? next : prev;
+      });
+
+      setRootIdentityNames((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const result of resolved) {
+          if (result.kind !== 'hit') continue;
+          const { rootId, identityName } = result;
+          if (next[rootId] === identityName) continue;
+          next[rootId] = identityName;
+          changed = true;
+        }
+        return changed ? next : prev;
+      });
+    });
+
+    return () => controller.abort();
+  }, [rootIdentityMisses, rootIdentityNames, sessions]);
+
+  const displaySessions = useMemo(() => sessions.map((session) => {
+    const sessionKey = getSessionKey(session);
+    if (!isTopLevelAgentSessionKey(sessionKey)) return session;
+
+    const rootId = getRootAgentId(sessionKey);
+    if (!rootId) return session;
+
+    const identityName = rootId === 'main' ? agentName : rootIdentityNames[rootId];
+    if (rootId !== 'main' && !identityName) {
+      if (!session.identityName) return session;
+      const rest = { ...session };
+      delete rest.identityName;
+      return rest;
+    }
+    if (!identityName || session.identityName === identityName) return session;
+    return { ...session, identityName };
+  }), [agentName, rootIdentityNames, sessions]);
+
+  useEffect(() => {
+    sessionsRef.current = displaySessions;
+  }, [displaySessions]);
+  
+  const currentSessionRef = useRef(currentSession);
+  useEffect(() => {
+    currentSessionRef.current = currentSession;
+  }, [currentSession]);
+
+  const markSessionUnread = useCallback((sessionKey: string) => {
+    if (!sessionKey || currentSessionRef.current === sessionKey || unreadSessionKeysRef.current.has(sessionKey)) return;
+    const next = new Set(unreadSessionKeysRef.current);
+    next.add(sessionKey);
+    unreadSessionKeysRef.current = next;
+    setUnreadSessionKeys(next);
+  }, []);
+
+  const pingSession = useCallback((sessionKey: string, runId?: string) => {
+    if (!sessionKey || currentSessionRef.current === sessionKey || !soundEnabledRef.current) return;
+    const now = Date.now();
+    const dedupeKey = runId ? `${sessionKey}:${runId}` : sessionKey;
+    const lastPingAt = terminalPingSeenRef.current.get(dedupeKey);
+    if (lastPingAt && now - lastPingAt < TERMINAL_PING_DEDUP_MS) return;
+    terminalPingSeenRef.current.set(dedupeKey, now);
+    playPing();
+  }, []);
+
+  const findDescendantSessionKeys = useCallback((sessionKey: string, sourceSessions: Session[] = sessionsRef.current) => {
+    const roots = buildSessionTree(sourceSessions);
+    const queue = [...roots];
+    let targetNode: (typeof roots)[number] | null = null;
+
+    while (queue.length > 0) {
+      const node = queue.shift()!;
+      if (node.key === sessionKey) {
+        targetNode = node;
+        break;
+      }
+      queue.push(...node.children);
+    }
+
+    if (!targetNode) return [] as string[];
+
+    const descendants: string[] = [];
+    const collectPostOrder = (node: (typeof roots)[number]) => {
+      for (const child of node.children) collectPostOrder(child);
+      descendants.push(node.key);
+    };
+    for (const child of targetNode.children) collectPostOrder(child);
+
+    return descendants;
+  }, []);
+
+  // Null when the gateway could not be asked, so a refresh can tell a failure from an answer.
+  const fetchAuthoritativeSessions = useCallback(async (): Promise<Session[] | null> => {
+    if (connectionState !== 'connected') return null;
+    try {
+      const [res, hiddenCronSessions] = await Promise.all([
+        rpc('sessions.list', { limit: FULL_SESSIONS_LIMIT }) as Promise<SessionsListResponse>,
+        fetchHiddenCronSessions(24 * 60, FULL_SESSIONS_LIMIT),
+      ]);
+
+      const baseSessions = mergeSessionLists(res?.sessions ?? [], hiddenCronSessions);
+      const spawnedByRoots = new Set<string>([MAIN_SESSION_KEY]);
+      for (const rootSession of getTopLevelAgentSessions(baseSessions)) {
+        spawnedByRoots.add(getSessionKey(rootSession));
+      }
+
+      // Keep active child sessions visible even when the full sessions.list
+      // result lags behind the recent spawn/discovery flow.
+      const spawnedSessionLists = await Promise.all(
+        [...spawnedByRoots].map(async (rootSessionKey) => {
+          try {
+            const spawnedRes = await rpc('sessions.list', { spawnedBy: rootSessionKey, limit: SESSIONS_SPAWNED_LIMIT }) as SessionsListResponse;
+            return spawnedRes?.sessions ?? [];
+          } catch (err) {
+            console.debug('[SessionContext] Failed to fetch spawned sessions for root:', rootSessionKey, err);
+            return [];
+          }
+        }),
+      );
+
+      return spawnedSessionLists.reduce(
+        (acc, spawnedSessions) => mergeSessionLists(acc, spawnedSessions),
+        baseSessions,
+      );
+    } catch (err) {
+      console.debug('[SessionContext] Failed to fetch authoritative session list:', err);
+      return null;
+    }
+  }, [connectionState, fetchHiddenCronSessions, mergeSessionLists, rpc]);
+
+  // Spawn and delete fall back to the list on screen when the gateway cannot be asked.
+  const listAuthoritativeSessions = useCallback(
+    async () => (await fetchAuthoritativeSessions()) ?? sessionsRef.current,
+    [fetchAuthoritativeSessions],
+  );
+
+  const setGranularStatus = useCallback((sessionKey: string, state: GranularAgentState) => {
+    if (!sessionKey) return;
+    // Cancel any pending DONE→IDLE timeout for this session
+    if (doneTimeoutsRef.current[sessionKey]) {
+      clearTimeout(doneTimeoutsRef.current[sessionKey]);
+      delete doneTimeoutsRef.current[sessionKey];
+    }
+    // If transitioning to DONE, schedule auto-transition to IDLE after 3s
+    if (state.status === 'DONE') {
+      // Mark subagent sessions as unread when they complete (unless currently viewing)
+      if (isSubagentSessionKey(sessionKey)) {
+        markSessionUnread(sessionKey);
+      }
+      doneTimeoutsRef.current[sessionKey] = setTimeout(() => {
+        setAgentStatus(prev => {
+          const current = prev[sessionKey];
+          // Only transition if still in DONE state
+          if (!current || current.status !== 'DONE') return prev;
+          return { ...prev, [sessionKey]: { status: 'IDLE', since: Date.now() } };
+        });
+        delete doneTimeoutsRef.current[sessionKey];
+      }, 3000);
+    }
+    setAgentStatus(prev => {
+      const existing = prev[sessionKey];
+      // Optimization: skip update if status/tool haven't changed
+      if (existing && existing.status === state.status && existing.toolName === state.toolName) return prev;
+      return { ...prev, [sessionKey]: state };
+    });
+  }, [markSessionUnread]);
+
+  const shouldLogTool = useCallback((toolId: string) => {
+    if (!toolId) return false;
+    const now = Date.now();
+    const map = toolSeenRef.current;
+    const DEDUP_MS = 5 * 60 * 1000;
+    const last = map.get(toolId);
+    if (last && now - last < DEDUP_MS) return false;
+    map.set(toolId, now);
+    // Prune expired entries when map grows too large
+    if (map.size > 500) {
+      for (const [key, ts] of map) {
+        if (now - ts > DEDUP_MS) map.delete(key);
+      }
+    }
+    return true;
+  }, []);
+
+  const addAgentLogEntry = useCallback((icon: string, text: string) => {
+    const entry: AgentLogEntry = { icon, text, ts: Date.now() };
+    setAgentLogEntries(prev => [entry, ...prev].slice(0, 100));
+    fetch('/api/agentlog', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(entry)
+    }).catch(() => {});
+  }, []);
+
+  const friendlyName = useCallback((sk: string) => {
+    if (!sk) return 'unknown';
+    const sess = sessionsRef.current.find(s => getSessionKey(s) === sk);
+    if (sess) return getSessionDisplayLabel(sess, agentName);
+    if (isSubagentSessionKey(sk)) return 'sub-agent ' + sk.split(':').pop()?.slice(0, 8);
+    return sk.split(':').pop() || sk;
+  }, [agentName]);
+
+  const rpcRef = useRef(rpc);
+  
+  useEffect(() => {
+    rpcRef.current = rpc;
+  }, [rpc]);
+
+  const addEvent = useCallback((msg: GatewayEvent) => {
+    const evt = msg.event || 'response';
+    const p = (msg.payload || {}) as EventPayload;
+
+    const chatStateDescs: Record<string, string> = {
+      delta: 'Response streaming', final: 'Response complete',
+      error: 'Chat error', aborted: 'Response aborted',
+    };
+
+    let badge = 'SYSTEM', badgeCls = 'badge-system', desc = evt;
+
+    if (evt.startsWith('chat')) {
+      badge = 'CHAT'; badgeCls = p.state === 'error' ? 'badge-error' : 'badge-chat';
+      desc = chatStateDescs[p.state || ''] || (p.sessionKey ? 'Message from ' + p.sessionKey : 'Chat event');
+    } else if (evt.startsWith('agent')) {
+      badge = 'AGENT'; badgeCls = 'badge-agent';
+      const ap = p as AgentEventPayload;
+      if (ap.stream === 'lifecycle') {
+        const phase = String((ap.data as Record<string, unknown> | undefined)?.phase || '');
+        desc = 'Agent lifecycle: ' + (phase || 'unknown');
+      } else if (ap.stream === 'assistant') {
+        desc = 'Agent assistant output';
+      } else {
+        const state = p.state || p.agentState || '';
+        desc = state ? 'Agent state: ' + state : 'Agent event';
+      }
+    } else if (evt.startsWith('cron')) {
+      badge = 'CRON'; badgeCls = 'badge-cron';
+      desc = p.name ? 'Cron job: ' + p.name : 'Cron job triggered';
+    } else if (evt === 'connect.challenge') {
+      desc = 'Connection challenge received';
+    } else if (evt.startsWith('presence')) {
+      desc = 'Presence update';
+    } else if (evt.startsWith('exec.approval')) {
+      desc = 'Exec approval ' + (evt.includes('request') ? 'requested' : 'resolved');
+    } else if (evt.includes('error')) {
+      badge = 'ERROR'; badgeCls = 'badge-error';
+      desc = (typeof p.message === 'string' ? p.message : p.error) || 'Error occurred';
+    }
+
+    setEventEntries(prev => [{ badge, badgeCls, desc, ts: new Date() }, ...prev].slice(0, 50));
+  }, []);
+
+  const feedAgentLog = useCallback((evt: string, p: EventPayload) => {
+    const sk = p.sessionKey || '';
+    const name = friendlyName(sk);
+    const isSubagent = isSubagentSessionKey(sk);
+    const isMain = isTopLevelAgentSessionKey(sk);
+
+    const processToolBlocks = (blocks: ContentBlock[]) => {
+      for (const block of blocks) {
+        if (block.type !== 'tool_use' && block.type !== 'toolCall') continue;
+        if (!block.name) continue;
+        let toolInput: Record<string, unknown> = typeof block.input === 'object' && block.input ? block.input : {};
+        if (!toolInput || Object.keys(toolInput).length === 0) {
+          const args = block.arguments;
+          if (typeof args === 'string') {
+            try { toolInput = JSON.parse(args); } catch { toolInput = {}; }
+          } else if (typeof args === 'object' && args) {
+            toolInput = args;
+          }
+        }
+        const toolId = String(block.id || block.toolCallId || block.name);
+        if (shouldLogTool(toolId)) {
+          const desc = describeToolUse(block.name, toolInput);
+          if (desc) addAgentLogEntry('🔧', desc);
+        }
+      }
+    };
+
+    const processMessages = (msgs: ChatMessage[]) => {
+      for (const m of msgs) {
+        if (m.role === 'assistant' && Array.isArray(m.content)) {
+          processToolBlocks(m.content as ContentBlock[]);
+        }
+      }
+    };
+
+    // Handle lifecycle events from CLI agents (Codex, Claude Code CLI)
+    if (evt === 'agent') {
+      const ap = p as AgentEventPayload;
+      if (ap.stream === 'lifecycle') {
+        const phase = (ap.data as Record<string, unknown> | undefined)?.phase;
+        if (phase === 'start') {
+          logStateRef.current['_conv_' + sk] = true;
+          addAgentLogEntry(isMain ? '🧠' : '⚡', isMain ? 'thinking…' : isSubagent ? 'spawned ' + name : name + ' started');
+        } else if (phase === 'end') {
+          addAgentLogEntry(isMain ? '✦' : '✅', isMain ? 'finished response' : name + ' completed');
+          delete logStateRef.current['_conv_' + sk];
+        } else if (phase === 'error') {
+          addAgentLogEntry('❌', isMain ? 'generation failed' : name + ' failed');
+          delete logStateRef.current['_conv_' + sk];
+        }
+        return;
+      }
+    }
+
+    if (evt === 'chat') {
+      if ((p.state === 'delta' || p.state === 'started') && !logStateRef.current['_conv_' + sk]) {
+        logStateRef.current['_conv_' + sk] = true;
+        addAgentLogEntry(isMain ? '🧠' : '⚡', isMain ? 'thinking…' : isSubagent ? 'spawned ' + name : name + ' started');
+      }
+      if (Array.isArray(p.content)) processToolBlocks(p.content as ContentBlock[]);
+      if (Array.isArray(p.messages)) processMessages(p.messages as ChatMessage[]);
+      if (p.state === 'final') {
+        if (sk && rpcRef.current) {
+          rpcRef.current('chat.history', { sessionKey: sk, limit: 10 })
+            .then((res: unknown) => processMessages((res as ChatHistoryResponse)?.messages || []))
+            .catch(() => {});
+        }
+        addAgentLogEntry(isMain ? '✦' : '✅', isMain ? 'finished response' : name + ' completed');
+        delete logStateRef.current['_conv_' + sk];
+      } else if (p.state === 'error' || p.state === 'aborted') {
+        const icon = p.state === 'error' ? '❌' : '⛔';
+        const verb = p.state === 'error' ? 'failed' : 'aborted';
+        addAgentLogEntry(icon, isMain ? (p.state === 'error' ? 'generation failed' : 'response aborted') : name + ' ' + verb);
+        delete logStateRef.current['_conv_' + sk];
+      }
+    } else if (evt === 'cron') {
+      addAgentLogEntry('⏰', 'cron: ' + (p.name || 'scheduled task fired'));
+    } else if (evt === 'connect.challenge') {
+      addAgentLogEntry('🔗', 'connected to gateway');
+    } else if (evt.includes('error')) {
+      addAgentLogEntry('❌', (typeof p.message === 'string' ? p.message : p.error) || 'something went wrong');
+    } else if (evt === 'exec.approval.requested') {
+      addAgentLogEntry('🔐', 'requesting exec approval');
+    } else if (evt === 'exec.approval.resolved') {
+      addAgentLogEntry('🔓', 'exec approved');
+    }
+  }, [addAgentLogEntry, friendlyName, shouldLogTool]);
+
+  const refreshSessions = useCallback(async () => {
+    if (!mountedRef.current || connectionState !== 'connected') return;
+    const refreshId = ++refreshStartedRef.current;
+    try {
+      const answer = await fetchAuthoritativeSessions();
+      if (!mountedRef.current || !answer || refreshId <= refreshLandedRef.current) return;
+      refreshLandedRef.current = refreshId;
+      const deletedBefore = deletedBeforeRefreshRef.current;
+      const newSessions = answer.filter((session) => refreshId > (deletedBefore.get(getSessionKey(session)) ?? 0));
+      for (const [key, startedBy] of deletedBefore) {
+        if (startedBy <= refreshId) deletedBefore.delete(key);
+      }
+      const nextCurrentSession = pickDefaultSessionKey(newSessions, currentSessionRef.current);
+      
+      // Smart diffing: preserve object references for unchanged sessions.
+      // This prevents unnecessary re-renders in child components.
+      setSessions(prev => {
+        // Fast path: if lengths differ, structure changed
+        if (prev.length !== newSessions.length) return newSessions;
+        
+        // Create lookup for efficient comparison
+        const prevMap = new Map(prev.map(s => [getSessionKey(s), s]));
+        
+        let hasChanges = false;
+        const merged = newSessions.map(newSession => {
+          const key = getSessionKey(newSession);
+          const existing = prevMap.get(key);
+          
+          // If session doesn't exist in prev, it's new
+          if (!existing) {
+            hasChanges = true;
+            return newSession;
+          }
+          
+          const changed = DIFFED_SESSION_FIELDS.some((field) => existing[field] !== newSession[field]);
+          
+          if (changed) {
+            hasChanges = true;
+            return newSession;
+          }
+          
+          // No change - keep the existing reference
+          return existing;
+        });
+        
+        // If nothing changed, return the same array reference
+        return hasChanges ? merged : prev;
+      });
+      setCurrentSession(nextCurrentSession);
+    } catch (err) {
+      console.debug('[SessionContext] Failed to refresh sessions:', err);
+    } finally {
+      if (mountedRef.current) {
+        setSessionsLoading(false);
+      }
+    }
+  }, [connectionState, fetchAuthoritativeSessions, setCurrentSession]);
+
+  const refreshSessionsRef = useRef(refreshSessions);
+  refreshSessionsRef.current = refreshSessions;
+
+  // Update session in list from WebSocket event data
+  const updateSessionFromEvent = useCallback((sessionKey: string, updates: Partial<Session>) => {
+    setSessions(prev => {
+      const idx = prev.findIndex(s => getSessionKey(s) === sessionKey);
+      if (idx === -1) {
+        // New session appeared that we don't have - schedule a refresh
+        // Use setTimeout to avoid calling during render
+        if (missingSessionRefreshTimeoutRef.current === null) {
+          missingSessionRefreshTimeoutRef.current = setTimeout(() => {
+            missingSessionRefreshTimeoutRef.current = null;
+            void refreshSessionsRef.current();
+          }, 100);
+        }
+        return prev;
+      }
+      
+      // Check if the update actually changes anything
+      const existing = prev[idx];
+      const hasChanges = Object.entries(updates).some(
+        ([key, value]) => existing[key as keyof Session] !== value
+      );
+      
+      // If nothing changed, return the same array reference
+      if (!hasChanges) return prev;
+      
+      // Update only the changed session, preserving other references
+      return prev.map((s, i) => {
+        if (i !== idx) return s;
+        return { ...s, ...updates, lastActivity: Date.now() };
+      });
+    });
+  }, []);
+
+  // Extract session updates (state + token data) from a typed agent event payload
+  const extractSessionUpdates = useCallback((state: string | undefined, payload: AgentEventPayload | ChatEventPayload): Partial<Session> => {
+    const updates: Partial<Session> = {};
+    if (state) updates.state = state;
+    if ('totalTokens' in payload && typeof payload.totalTokens === 'number') updates.totalTokens = payload.totalTokens;
+    if ('contextTokens' in payload && typeof payload.contextTokens === 'number') updates.contextTokens = payload.contextTokens;
+    return updates;
+  }, []);
+
+  const scheduleDelayedRefresh = useCallback(() => {
+    if (delayedRefreshTimeoutRef.current) {
+      clearTimeout(delayedRefreshTimeoutRef.current);
+    }
+    delayedRefreshTimeoutRef.current = setTimeout(() => {
+      delayedRefreshTimeoutRef.current = null;
+      void refreshSessionsRef.current();
+    }, 1500);
+  }, []);
+
+  // Subscribe to gateway events for granular status tracking + session state sync + agent log + event log
+  useEffect(() => {
+    const unsub = subscribe((msg: GatewayEvent) => {
+      const evt = msg.event;
+      const p = (msg.payload || {}) as EventPayload;
+
+      addEvent(msg);
+
+      // A heartbeat is not work to show: it leaves the session dark and the agent log alone.
+      if (heartbeatRuns.observe(msg)) return;
+
+      // Session granular status tracking + state sync from agent/chat events
+      if ((evt === 'agent' || evt === 'chat') && p.sessionKey) {
+        const sk = p.sessionKey;
+        const typedPayload = evt === 'agent'
+          ? (msg.payload || {}) as AgentEventPayload
+          : (msg.payload || {}) as ChatEventPayload;
+
+        // Handle lifecycle events from CLI agents (Codex, Claude Code CLI)
+        if (evt === 'agent') {
+          const ap = typedPayload as AgentEventPayload;
+
+          if (ap.stream === 'lifecycle') {
+            const phase = (ap.data as Record<string, unknown> | undefined)?.phase;
+            if (phase === 'start') {
+              setGranularStatus(sk, { status: 'THINKING', since: Date.now() });
+            } else if (phase === 'end') {
+              setGranularStatus(sk, { status: 'DONE', since: Date.now() });
+              if (isTopLevelAgentSessionKey(sk)) {
+                markSessionUnread(sk);
+                pingSession(sk, eventRunId(ap));
+              }
+              refreshSessions();
+              scheduleDelayedRefresh();
+            } else if (phase === 'error') {
+              setGranularStatus(sk, { status: 'ERROR', since: Date.now() });
+              if (isTopLevelAgentSessionKey(sk)) {
+                markSessionUnread(sk);
+                pingSession(sk, eventRunId(ap));
+              }
+              refreshSessions();
+            }
+          } else if (ap.stream === 'tool' && ap.data) {
+            if (ap.data.phase === 'start' && ap.data.name) {
+              const toolDesc = describeToolUse(ap.data.name, ap.data.args || {});
+              setGranularStatus(sk, {
+                status: 'THINKING',
+                toolName: ap.data.name,
+                toolDescription: toolDesc || undefined,
+                since: Date.now(),
+              });
+            } else if (ap.data.phase === 'result') {
+              setGranularStatus(sk, { status: 'THINKING', since: Date.now() });
+            }
+          } else if (ap.stream === 'assistant') {
+            setGranularStatus(sk, { status: 'STREAMING', since: Date.now() });
+          }
+        }
+
+        // Handle chat events
+        if (evt === 'chat') {
+          const cp = typedPayload as ChatEventPayload;
+          const state = cp.state || '';
+
+          if (state === 'started') {
+            setGranularStatus(sk, { status: 'THINKING', since: Date.now() });
+            if (isTopLevelAgentSessionKey(sk)) {
+              markSessionUnread(sk);
+            }
+          } else if (state === 'delta') {
+            setGranularStatus(sk, { status: 'STREAMING', since: Date.now() });
+          } else if (state === 'final') {
+            setGranularStatus(sk, { status: 'DONE', since: Date.now() });
+            if (isTopLevelAgentSessionKey(sk)) {
+              markSessionUnread(sk);
+              pingSession(sk, eventRunId(cp));
+            }
+            refreshSessions();
+            // Delayed refresh to catch token counts that may not be available immediately.
+            scheduleDelayedRefresh();
+          } else if (state === 'error') {
+            setGranularStatus(sk, { status: 'ERROR', since: Date.now() });
+            if (isTopLevelAgentSessionKey(sk)) {
+              markSessionUnread(sk);
+              pingSession(sk, eventRunId(cp));
+            }
+          } else if (state === 'aborted') {
+            setGranularStatus(sk, { status: 'IDLE', since: Date.now() });
+          }
+        }
+
+        // Also handle legacy state strings for backward compatibility
+        const state = evt === 'agent'
+          ? ((typedPayload as AgentEventPayload).state || (typedPayload as AgentEventPayload).agentState || '')
+          : ((typedPayload as ChatEventPayload).state || '');
+
+        // Map legacy state strings to granular status (only if not already handled above)
+        if (evt === 'agent' && !(typedPayload as AgentEventPayload).stream) {
+          if (BUSY_STATES.has(state)) {
+            setGranularStatus(sk, { status: 'THINKING', since: Date.now() });
+          } else if (IDLE_STATES.has(state)) {
+            if (state === 'error') {
+              setGranularStatus(sk, { status: 'ERROR', since: Date.now() });
+            } else if (state === 'aborted') {
+              setGranularStatus(sk, { status: 'IDLE', since: Date.now() });
+            } else {
+              setGranularStatus(sk, { status: 'DONE', since: Date.now() });
+            }
+            if (state === 'final' || state === 'done' || state === 'completed') {
+              refreshSessions();
+            }
+          }
+        }
+
+        const updates = extractSessionUpdates(state || undefined, typedPayload);
+        if (Object.keys(updates).length > 0) {
+          updateSessionFromEvent(sk, updates);
+        }
+      }
+
+      feedAgentLog(evt, p);
+    });
+
+    return () => {
+      unsub();
+    };
+  }, [subscribe, addEvent, setGranularStatus, markSessionUnread, pingSession, feedAgentLog, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleDelayedRefresh, heartbeatRuns]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      for (const key of Object.keys(doneTimeoutsRef.current)) {
+        clearTimeout(doneTimeoutsRef.current[key]);
+      }
+      doneTimeoutsRef.current = {};
+      if (delayedRefreshTimeoutRef.current) {
+        clearTimeout(delayedRefreshTimeoutRef.current);
+        delayedRefreshTimeoutRef.current = null;
+      }
+      if (missingSessionRefreshTimeoutRef.current) {
+        clearTimeout(missingSessionRefreshTimeoutRef.current);
+        missingSessionRefreshTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  // A reconnect may have missed lifecycle events, so the granular statuses held across the gap
+  // are suspect: a retained DONE could hide a run that started while we were away, and a retained
+  // THINKING could keep a pane lit for a run that ended. Drop them all and let the refreshed
+  // session snapshot decide until new events arrive.
+  const wasConnectedRef = useRef(false);
+  useEffect(() => {
+    if (connectionState !== 'connected') return;
+    if (wasConnectedRef.current) {
+      for (const key of Object.keys(doneTimeoutsRef.current)) {
+        clearTimeout(doneTimeoutsRef.current[key]);
+      }
+      doneTimeoutsRef.current = {};
+      setAgentStatus({});
+    }
+    wasConnectedRef.current = true;
+  }, [connectionState]);
+
+  // Poll sessions when connected (reduced to 30s - WebSocket events provide real-time updates)
+  useEffect(() => {
+    if (connectionState !== 'connected') return;
+    void refreshSessionsRef.current();
+    // Polling is now just a fallback for catching missed updates
+    const iv = setInterval(() => {
+      void refreshSessionsRef.current();
+    }, 30000);
+    return () => clearInterval(iv);
+  }, [connectionState]);
+
+  // Load agent log on mount
+  useEffect(() => {
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const res = await fetch('/api/agentlog', { signal: controller.signal });
+        const entries = await res.json().catch(() => null) as AgentLogEntry[] | null;
+        if (Array.isArray(entries)) {
+          setAgentLogEntries(entries.slice().reverse().slice(0, 100));
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name !== 'AbortError') {
+          console.debug('[SessionContext] Failed to load agent log:', err.message);
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, []);
+
+  const deleteSession = useCallback(async (sessionKey: string) => {
+    const authoritativeSessions = await listAuthoritativeSessions();
+    const descendants = findDescendantSessionKeys(sessionKey, authoritativeSessions);
+    const keysToDelete = [...descendants, sessionKey];
+    // The target is deleted last, so a gateway refusal would only arrive after every child is gone.
+    const refusal = getSessionDeleteRefusal(keysToDelete);
+    if (refusal) throw new Error(refusal);
+
+    const deletedKeys: string[] = [];
+    try {
+      for (const key of keysToDelete) {
+        await rpc('sessions.delete', { key, deleteTranscript: true });
+        deletedKeys.push(key);
+      }
+    } finally {
+      // Mirror what the gateway actually deleted, also when a later delete in the tree failed.
+      if (deletedKeys.length > 0) {
+        // A refresh still in flight may hold a snapshot from before these deletes and would bring the rows back.
+        for (const key of deletedKeys) deletedBeforeRefreshRef.current.set(key, refreshStartedRef.current);
+        const shouldReplaceCurrent = deletedKeys.includes(currentSessionRef.current);
+        const remaining = sessionsRef.current.filter(s => !deletedKeys.includes(getSessionKey(s)));
+        setSessions(prev => prev.filter(s => !deletedKeys.includes(getSessionKey(s))));
+        // A deleted session's pin goes with it; pins of sessions merely missing from a refresh stay.
+        unpinSessions(deletedKeys);
+        if (unreadSessionKeysRef.current.size > 0) {
+          const next = new Set(unreadSessionKeysRef.current);
+          for (const key of deletedKeys) next.delete(key);
+          unreadSessionKeysRef.current = next;
+          setUnreadSessionKeys(next);
+        }
+        if (shouldReplaceCurrent) {
+          setCurrentSession(pickDefaultSessionKey(remaining));
+        }
+      }
+    }
+  }, [findDescendantSessionKeys, listAuthoritativeSessions, rpc, setCurrentSession]);
+
+  const spawnSession = useCallback(async (opts: SpawnSessionOpts) => {
+    const authoritativeSessions = await listAuthoritativeSessions();
+
+    if (opts.kind === 'root') {
+      const rootName = opts.agentName?.trim();
+      if (!rootName) throw new Error('Agent name is required');
+
+      const sessionKey = buildAgentRootSessionKey(
+        rootName,
+        authoritativeSessions.map(getSessionKey),
+      );
+      // Register agent in config (ignore if already registered)
+      const agentId = getRootAgentId(sessionKey);
+      const registrationName = getAgentRegistrationName(rootName, sessionKey);
+      const workspacePath = defaultAgentWorkspaceRoot
+        ? `${defaultAgentWorkspaceRoot.replace(/\/+$/, '')}/${agentId}`
+        : `~/.openclaw/workspace-${agentId}`;
+      try {
+        await rpc('agents.create', { name: registrationName, workspace: workspacePath });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!msg.includes('already exists')) throw err;
+      }
+      const thinkingLevel = opts.thinking ?? null;
+
+      await rpc('sessions.patch', {
+        key: sessionKey,
+        label: rootName,
+        model: opts.model,
+        thinkingLevel,
+      });
+
+      const idempotencyKey = `spawn-root-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      await rpc('chat.send', {
+        sessionKey,
+        message: opts.task,
+        deliver: false,
+        idempotencyKey,
+      });
+
+      await refreshSessions();
+      setCurrentSession(sessionKey);
+      return;
+    }
+
+    const fallbackRootSession = getTopLevelAgentSessions(sessionsRef.current)[0];
+    const parentSessionKey = opts.parentSessionKey
+      || getRootAgentSessionKey(currentSessionRef.current)
+      || (fallbackRootSession ? getSessionKey(fallbackRootSession) : '');
+    if (!parentSessionKey) {
+      throw new Error('Create a top-level agent before launching a subagent');
+    }
+
+    const res = await fetch('/api/sessions/spawn-subagent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        parentSessionKey,
+        task: opts.task,
+        label: opts.label,
+        model: opts.model,
+        thinking: opts.thinking,
+        cleanup: opts.cleanup ?? 'keep',
+      }),
+    });
+
+    const data = await res.json().catch(() => null) as { ok?: boolean; sessionKey?: string; error?: string } | null;
+    if (!res.ok || !data?.ok || !data.sessionKey) {
+      throw new Error(data?.error ?? 'Failed to spawn subagent');
+    }
+
+    await refreshSessions();
+    setCurrentSession(data.sessionKey);
+  }, [defaultAgentWorkspaceRoot, listAuthoritativeSessions, rpc, refreshSessions, setCurrentSession]);
+
+  const renameSession = useCallback(async (sessionKey: string, label: string) => {
+    await rpc('sessions.patch', { key: sessionKey, label });
+    updateSessionFromEvent(sessionKey, { label });
+  }, [rpc, updateSessionFromEvent]);
+
+  const abortSession = useCallback(async (sessionKey: string) => {
+    try {
+      await rpc('chat.abort', { sessionKey });
+    } catch (err) {
+      console.error('[SessionContext] Failed to abort session:', err);
+    }
+  }, [rpc]);
+
+  const value = useMemo<SessionContextValue>(() => ({
+    sessions: displaySessions,
+    sessionsLoading,
+    currentSession,
+    setCurrentSession,
+    busyState,
+    agentStatus,
+    unreadSessions,
+    markSessionRead,
+    abortSession,
+    refreshSessions,
+    deleteSession,
+    spawnSession,
+    renameSession,
+    updateSession: updateSessionFromEvent,
+    agentLogEntries,
+    eventEntries,
+    agentName,
+  }), [
+    displaySessions, sessionsLoading, currentSession, setCurrentSession, busyState, agentStatus,
+    unreadSessions, markSessionRead,
+    abortSession, refreshSessions, deleteSession, spawnSession, renameSession,
+    updateSessionFromEvent, agentLogEntries, eventEntries, agentName,
+  ]);
+
+  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+}
+
+export function useSessionContext() {
+  const ctx = useContext(SessionContext);
+  if (!ctx) throw new Error('useSessionContext must be used within SessionProvider');
+  return ctx;
+}
+
+function eventRunId(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object') return undefined;
+  const record = payload as Record<string, unknown>;
+  const direct = stringValue(record.runId) ?? stringValue(record.id);
+  if (direct) return direct;
+  const data = record.data;
+  if (!data || typeof data !== 'object') return undefined;
+  const dataRecord = data as Record<string, unknown>;
+  return stringValue(dataRecord.runId) ?? stringValue(dataRecord.id);
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}

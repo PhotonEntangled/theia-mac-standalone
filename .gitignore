@@ -1,0 +1,8 @@
+.env*
+node_modules/
+.next/
+logs/
+spine/data/
+.DS_Store
+.local-voice.json
+.active-proxy*

@@ -1,0 +1,1121 @@
+/**
+ * loadHistory: Pure functions for loading, filtering, grouping, and tagging chat history.
+ *
+ * Extracted from ChatContext to keep the context a thin state-management wrapper.
+ * All functions here are pure (no React hooks, setState, or refs).
+ */
+import { generateMsgId } from '@/features/chat/types';
+import type { ChatMsg, ChatMsgRole, ToolGroupEntry, UploadAttachmentDescriptor } from '@/features/chat/types';
+import type { ChatMessage, ContentBlock, ChatHistoryResponse } from '@/types';
+import {
+  extractText,
+  describeToolUse,
+  renderMarkdown,
+  isToolCallBlock,
+  isToolResultBlock,
+  toolResultText,
+} from '@/utils/helpers';
+import { decodeHtmlEntities, esc } from '@/lib/formatting';
+import { extractTTSMarkers } from '@/features/tts/useTTS';
+import { extractChartMarkers } from '@/features/charts/extractCharts';
+import { extractEditBlocks, extractWriteBlocks } from '@/features/chat/edit-blocks';
+import { extractImages } from '@/features/chat/extractImages';
+import type { MessageImage } from '@/features/chat/types';
+
+function toArray<T>(value: T | T[] | undefined): T[] {
+  if (Array.isArray(value)) return value;
+  return value ? [value] : [];
+}
+
+function getFilenameFromPathish(value: string, fallback: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return fallback;
+  const segments = trimmed.split('/').filter(Boolean);
+  return segments[segments.length - 1] || fallback;
+}
+
+function imageExtensionFromMimeType(mimeType?: string): string {
+  if (!mimeType?.startsWith('image/')) return 'png';
+  const subtype = mimeType.slice('image/'.length).toLowerCase();
+  if (subtype === 'jpeg') return 'jpg';
+  return subtype || 'png';
+}
+
+function dedupeExtractedImages(images: Array<{ url: string; alt?: string }>): Array<{ url: string; alt?: string }> {
+  const seen = new Set<string>();
+  return images.filter((image) => {
+    if (seen.has(image.url)) return false;
+    seen.add(image.url);
+    return true;
+  });
+}
+
+/** Gateway path prefix of media an agent delivered as a reply attachment (generated images). */
+const GATEWAY_CHAT_MEDIA_PREFIX = '/api/chat/media/outgoing/';
+
+/**
+ * An image block that points at gateway-hosted media, as a displayable image. The gateway path
+ * needs the gateway token, so the browser loads it through Nerve's /api/chat-media proxy.
+ */
+function gatewayMediaImage(block: ContentBlock): { url: string; alt?: string } | null {
+  const ref = [block.url, block.openUrl].find(
+    (value): value is string => typeof value === 'string' && value.startsWith(GATEWAY_CHAT_MEDIA_PREFIX),
+  );
+  if (!ref) return null;
+  return { url: `/api/chat-media?path=${encodeURIComponent(ref)}`, alt: block.alt || 'Agent image' };
+}
+
+/** Every gateway-hosted image in a message's content blocks. */
+function extractGatewayMediaImages(content: ContentBlock[]): Array<{ url: string; alt?: string }> {
+  return content.flatMap((block) => {
+    if (block.type !== 'image') return [];
+    const image = gatewayMediaImage(block);
+    return image ? [image] : [];
+  });
+}
+
+function extractLegacyMessageImages(
+  message: ChatMessage,
+  options: { sessionKey?: string; messageTimestampMs?: number },
+): Array<{ url: string; alt?: string }> {
+  const extracted: Array<{ url: string; alt?: string }> = [];
+
+  for (const mediaPath of [...toArray(message.MediaPath), ...toArray(message.MediaPaths)]) {
+    const trimmedPath = mediaPath.trim();
+    if (!trimmedPath) continue;
+    extracted.push({
+      url: `/api/files?path=${encodeURIComponent(trimmedPath)}`,
+      alt: getFilenameFromPathish(trimmedPath, 'image'),
+    });
+  }
+
+  for (const mediaUrl of [...toArray(message.MediaUrl), ...toArray(message.MediaUrls)]) {
+    const trimmedUrl = mediaUrl.trim();
+    if (!trimmedUrl) continue;
+    extracted.push({
+      url: trimmedUrl,
+      alt: getFilenameFromPathish(trimmedUrl.split('?')[0] || trimmedUrl, 'image'),
+    });
+  }
+
+  if (Array.isArray(message.content)) {
+    // Omitted images are looked up in the transcript, which needs the session and timestamp;
+    // gateway-hosted images carry their own path and render without either (live finals too).
+    const hasTimestamp = Number.isFinite(options.messageTimestampMs);
+    const timestampMs = options.messageTimestampMs as number;
+    let imageIndex = 0;
+    for (const block of message.content) {
+      if (block.type !== 'image') continue;
+      const gatewayImage = gatewayMediaImage(block);
+      if (gatewayImage) {
+        extracted.push(gatewayImage);
+      } else if (block.omitted && hasTimestamp && options.sessionKey) {
+        const extension = imageExtensionFromMimeType(block.mimeType || block.source?.media_type);
+        // Current OpenClaw names the stored image with an artifact id the server downloads it by;
+        // older gateways leave the server to find it in the transcript by timestamp and index.
+        const artifactParam = typeof block.artifactId === 'string' && block.artifactId
+          ? `&artifactId=${encodeURIComponent(block.artifactId)}`
+          : '';
+        extracted.push({
+          url: `/api/sessions/media?sessionKey=${encodeURIComponent(options.sessionKey)}&timestamp=${timestampMs}&imageIndex=${imageIndex}${artifactParam}`,
+          alt: `message-${timestampMs}-image-${imageIndex}.${extension}`,
+        });
+      }
+      imageIndex += 1;
+    }
+  }
+
+  return extracted;
+}
+
+/** Convert an image content block (from gateway) into a MessageImage for rendering. */
+function imageBlockToMessageImage(block: ContentBlock): MessageImage | null {
+  // Format 1: { type: "image", data: "base64...", mimeType: "image/jpeg" }
+  if (block.data && block.mimeType) {
+    const dataUrl = `data:${block.mimeType};base64,${block.data}`;
+    return { mimeType: block.mimeType, content: block.data, preview: dataUrl, name: 'image' };
+  }
+  // Format 2: { type: "image", source: { type: "base64", media_type: "image/png", data: "..." } }
+  if (block.source?.data && block.source?.media_type) {
+    const dataUrl = `data:${block.source.media_type};base64,${block.source.data}`;
+    return { mimeType: block.source.media_type, content: block.source.data, preview: dataUrl, name: 'image' };
+  }
+  return null;
+}
+
+/** Extract MessageImage[] from content blocks. */
+function extractImageBlocks(content: ContentBlock[]): MessageImage[] {
+  return content
+    .filter(b => b.type === 'image')
+    .map(imageBlockToMessageImage)
+    .filter((img): img is MessageImage => img !== null);
+}
+
+// ─── RPC type alias ────────────────────────────────────────────────────────────
+type RpcFn = (method: string, params: Record<string, unknown>) => Promise<unknown>;
+
+// ─── Filtering ─────────────────────────────────────────────────────────────────
+
+/** Patterns that identify system notification messages (subagent/cron completions). */
+const SYSTEM_NOTIFICATION_PATTERNS = [
+  /^A \w[\w\s-]* task "(.+?)" just (completed|finished|failed|timed out)/is,
+  /^A background task/i,
+  /^A cron job "(.+?)" just (completed|finished|failed)/is,
+  /^\[Queued announce messages while agent was busy\]/i,
+  /^\[System Message\].*?(?:subagent|task|cron).*?(?:completed|finished|failed)/is,
+];
+
+/** Matches timestamped gateway-injected system lines, including untrusted variants. */
+const SYSTEM_EVENT_LINE = /^System(?: \(untrusted\))?: \[\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})? [^\]]*\]/;
+
+/** Internal follow-up lines appended after async exec/cron system events. */
+const SYSTEM_EVENT_FOLLOWUP_LINE = /^(?:An async command you ran earlier has completed\.|A scheduled reminder has been triggered\.|A scheduled cron event was triggered(?:, but no event content was found)?\.|Handle this reminder internally\.|Handle this internally\.|Handle the result internally\.?|Do not relay it to the user unless explicitly requested\.|Please relay the command output to the user in a helpful way\.|Please relay this reminder to the user in a helpful and friendly way\.|Current time:)/i;
+
+/** Internal assistant control replies that should never render as chat bubbles. */
+const INTERNAL_CONTROL_REPLY_RE = /^(?:NO_REPLY|HEARTBEAT_OK)(?:\s+(?:NO_REPLY|HEARTBEAT_OK))*$/i;
+const INTERNAL_MESSAGE_KIND_RE = /(?:^|[._:-])(?:internal|compaction|checkpoint|memory[-_. ]?flush|memory[-_. ]?sync)(?:$|[._:-])/i;
+const INTERNAL_ASSISTANT_STATUS_RE = /^(?:\[?(?:internal|system)\]?\s*)?(?:(?:session|context|history)\s+)?(?:compaction|memory[-_ ]?flush|memory\s+sync|memory\s+checkpoint|checkpoint)(?:\s+(?:started|complete|completed|finished|failed|succeeded|skipped|saved|written|updated))?(?:[.:]\s*)?$/i;
+const INTERNAL_RUNTIME_CONTEXT_RE = /<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>[\s\S]*<<<END_OPENCLAW_INTERNAL_CONTEXT>>>/;
+
+function readStringField(value: unknown, key: string): string | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const field = (value as Record<string, unknown>)[key];
+  return typeof field === 'string' ? field : undefined;
+}
+
+function hasInternalMessageMetadata(message: ChatMessage): boolean {
+  const messageRecord = message as unknown as Record<string, unknown>;
+  const openclaw = (!Array.isArray(messageRecord.__openclaw)
+    && typeof messageRecord.__openclaw === 'object')
+    ? messageRecord.__openclaw
+    : undefined;
+  const candidates = [
+    readStringField(openclaw, 'kind'),
+    readStringField(message, 'kind'),
+    readStringField(message, 'type'),
+    readStringField(message, 'source'),
+    readStringField(message, 'event'),
+    readStringField(message, 'category'),
+    readStringField(message, 'subtype'),
+  ].filter((value): value is string => Boolean(value));
+
+  return candidates.some((value) => INTERNAL_MESSAGE_KIND_RE.test(value));
+}
+
+function isSilentControlReply(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (INTERNAL_CONTROL_REPLY_RE.test(trimmed)) return true;
+  try {
+    const envelope: unknown = JSON.parse(trimmed);
+    if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) return false;
+    const action = (envelope as Record<string, unknown>).action;
+    return typeof action === 'string' && /^(?:NO_REPLY|HEARTBEAT_OK)$/i.test(action);
+  } catch {
+    return false;
+  }
+}
+
+function stripInternalRuntimeContext(text: string): string {
+  return text.replace(INTERNAL_RUNTIME_CONTEXT_RE, '').trim();
+}
+
+function isInternalAssistantStatus(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (isSilentControlReply(trimmed)) return true;
+  if (INTERNAL_RUNTIME_CONTEXT_RE.test(trimmed)) {
+    return !stripInternalRuntimeContext(trimmed);
+  }
+  return INTERNAL_ASSISTANT_STATUS_RE.test(trimmed);
+}
+
+function isInternalWakeBundle(text: string): boolean {
+  let sawSystemEvent = false;
+
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (SYSTEM_EVENT_LINE.test(line)) {
+      sawSystemEvent = true;
+      continue;
+    }
+    if (SYSTEM_EVENT_FOLLOWUP_LINE.test(line)) continue;
+    return false;
+  }
+
+  return sawSystemEvent;
+}
+
+/** Check if text matches a system notification and extract label. */
+export function detectSystemNotification(text: string): { match: boolean; label: string } {
+  // Extract task/job name from quotes if present
+  const taskMatch = text.match(/(?:task|job)\s+"([^"]+)"/i);
+  const label = taskMatch?.[1] || 'System notification';
+
+  // Detect status
+  const statusMatch = text.match(/just\s+(completed|finished|failed|timed out)/i);
+  const status = statusMatch?.[1]?.toLowerCase();
+
+  for (const pattern of SYSTEM_NOTIFICATION_PATTERNS) {
+    if (pattern.test(text)) {
+      return { match: true, label: status ? `${label}: ${status}` : label };
+    }
+  }
+
+  // Also catch "Findings:" + "Summarize this naturally" blocks
+  if (/\bFindings:\b/.test(text) && /\bSummarize this naturally\b/i.test(text)) {
+    return {
+      match: true,
+      label: label !== 'System notification'
+        ? (status ? `${label}: ${status}` : label)
+        : 'Agent relay',
+    };
+  }
+
+  return { match: false, label: '' };
+}
+
+function hasVisibleContent(message: ChatMessage, trimmedText: string): boolean {
+  if (trimmedText) return true;
+  if (
+    Array.isArray(message.content)
+    && message.content.some((block) => block.type !== 'text' || Boolean(block.text?.trim()))
+  ) {
+    return true;
+  }
+  return Boolean(
+    message.MediaPath
+    || message.MediaPaths?.length
+    || message.MediaUrl
+    || message.MediaUrls?.length,
+  );
+}
+
+/** Determine whether a history message should be shown in the chat UI. */
+export function filterMessage(m: ChatMessage): boolean {
+  const text = extractText(m);
+  const trimmedText = text.trim();
+
+  if (hasInternalMessageMetadata(m)) {
+    return false;
+  }
+
+  if (
+    (m.role === 'assistant' || m.role === 'user' || m.role === 'tool' || m.role === 'toolResult' || m.role === 'custom')
+    && !hasVisibleContent(m, trimmedText)
+  ) {
+    return false;
+  }
+
+  if ((m.role === 'assistant' || m.role === 'system') && isInternalAssistantStatus(trimmedText)) {
+    return false;
+  }
+
+  if (m.role === 'user' && isInternalWakeBundle(trimmedText)) {
+    return false;
+  }
+
+  // System notifications are now rendered as collapsible strips, not hidden.
+  // They pass through the filter and get tagged during message processing.
+
+  // Hide redundant tool results for Edit/Write operations
+  // (diff view already shows the changes: only hide exact success patterns)
+  if (m.role === 'tool' || m.role === 'toolResult') {
+    if (/^Successfully replaced text in .+\.$/.test(trimmedText)) return false;
+    if (/^Successfully wrote \d+ bytes to .+\.$/.test(trimmedText)) return false;
+  }
+
+  return true;
+}
+
+/** The tool a heartbeat turn calls to answer the poll. */
+const HEARTBEAT_TOOL = 'heartbeat_respond';
+
+function isHeartbeatToolCall(block: ContentBlock): boolean {
+  return isToolCallBlock(block) && block.name === HEARTBEAT_TOOL;
+}
+
+function isHeartbeatResultBlock(block: ContentBlock, callIds: Set<string>): boolean {
+  if (!isToolResultBlock(block)) return false;
+  if (block.toolName === HEARTBEAT_TOOL) return true;
+  return block.toolCallId !== undefined && callIds.has(block.toolCallId);
+}
+
+function isHeartbeatResultMessage(message: ChatMessage, callIds: Set<string>): boolean {
+  if (message.role !== 'tool' && message.role !== 'toolResult') return false;
+  if (message.toolName === HEARTBEAT_TOOL) return true;
+  return message.toolCallId !== undefined && callIds.has(message.toolCallId);
+}
+
+function isUnnamedResultBlock(block: ContentBlock): boolean {
+  return isToolResultBlock(block) && !block.toolName && !block.toolCallId;
+}
+
+function isUnnamedResultMessage(message: ChatMessage): boolean {
+  return (message.role === 'tool' || message.role === 'toolResult')
+    && !message.toolName
+    && !message.toolCallId;
+}
+
+/** Every heartbeat call id in history, so a result can be found even when it is unnamed. */
+function heartbeatCallIds(messages: ChatMessage[]): Set<string> {
+  const callIds = new Set<string>();
+  for (const message of messages) {
+    if (!Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (isHeartbeatToolCall(block) && block.id) callIds.add(block.id);
+    }
+  }
+  return callIds;
+}
+
+/**
+ * Remove a heartbeat's tool call and result from history. The containing
+ * message stays so its turn boundary and run id still split the transcript;
+ * an empty message is dropped later by filterMessage.
+ */
+export function stripHeartbeatToolCalls(messages: ChatMessage[]): ChatMessage[] {
+  const callIds = heartbeatCallIds(messages);
+  // An older gateway can omit both the call id and the result's tool name/id.
+  // The only link is then recorded order: the result belongs to the call just
+  // before it, in the same message or the one that follows.
+  let previousLastCallWasHeartbeat = false;
+
+  return messages.map((message) => {
+    if (isHeartbeatResultMessage(message, callIds)) {
+      previousLastCallWasHeartbeat = false;
+      return { ...message, content: [], text: '' };
+    }
+    if (
+      previousLastCallWasHeartbeat
+      && isUnnamedResultMessage(message)
+    ) {
+      previousLastCallWasHeartbeat = false;
+      return { ...message, content: [], text: '' };
+    }
+    if (!Array.isArray(message.content)) {
+      previousLastCallWasHeartbeat = false;
+      return message;
+    }
+
+    const content: ContentBlock[] = [];
+    let lastCall: 'heartbeat' | 'other' | null = null;
+    let changed = false;
+
+    for (const block of message.content) {
+      if (isHeartbeatToolCall(block)) {
+        lastCall = 'heartbeat';
+        changed = true;
+        continue;
+      }
+      if (isToolCallBlock(block)) {
+        content.push(block);
+        lastCall = 'other';
+        continue;
+      }
+      if (isHeartbeatResultBlock(block, callIds)) {
+        lastCall = null;
+        changed = true;
+        continue;
+      }
+      if (isToolResultBlock(block)) {
+        const adjacentHeartbeat = lastCall === 'heartbeat'
+          || (lastCall == null && previousLastCallWasHeartbeat);
+        if (isUnnamedResultBlock(block) && adjacentHeartbeat) {
+          lastCall = null;
+          changed = true;
+          continue;
+        }
+        content.push(block);
+        lastCall = null;
+        continue;
+      }
+      content.push(block);
+    }
+
+    const next = changed ? { ...message, content } : message;
+    previousLastCallWasHeartbeat = lastCall === 'heartbeat';
+    return next;
+  });
+}
+
+function messageTimeMs(message: ChatMessage): number | null {
+  for (const raw of [message.timestamp, message.createdAt, message.ts]) {
+    if (raw == null) continue;
+    const normalized = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw;
+    const time = new Date(normalized).getTime();
+    if (Number.isFinite(time)) return time;
+  }
+  return null;
+}
+
+/** Newest heartbeat call or result time in history, or null when there is none. */
+export function latestHeartbeatAt(messages: ChatMessage[]): number | null {
+  const callIds = heartbeatCallIds(messages);
+  let latest: number | null = null;
+  for (const message of messages) {
+    const isHeartbeat = (Array.isArray(message.content)
+      && message.content.some((block) => isHeartbeatToolCall(block) || isHeartbeatResultBlock(block, callIds)))
+      || isHeartbeatResultMessage(message, callIds);
+    if (!isHeartbeat) continue;
+    const at = messageTimeMs(message);
+    if (at != null && (latest == null || at > latest)) latest = at;
+  }
+  return latest;
+}
+
+// ─── Splitting ─────────────────────────────────────────────────────────────────
+
+/**
+ * Split an assistant message into interleaved text + tool ChatMsg objects.
+ *
+ * text → tool_use → text → tool_use → text becomes:
+ *   [assistant, tool, assistant, tool, assistant]
+ *
+ * Non-assistant messages (or assistant messages without tool_use blocks) are
+ * returned as a single-element array.
+ */
+// ─── System event splitting ────────────────────────────────────────────────────
+
+/** Strip the TTS system prompt hint appended to voice messages by sendMessage. */
+const TTS_SYSTEM_HINT_RE = /\s*\[system: User sent a voice message\.[\s\S]*$/;
+
+/**
+ * Strip the "Conversation info (untrusted metadata)" envelope that the OpenClaw
+ * gateway (≥2026.2.17) prepends to webchat user messages. The decoration includes
+ * emoji, a JSON block with message_id/sender, and a timestamp prefix.
+ * Pattern:  Conversation info (untrusted metadata):\n...\njson{...}\n[timestamp] <actual message>
+ */
+const WEBCHAT_ENVELOPE_RE = /Conversation info \(untrusted metadata\):[\s\S]*?"sender":\s*"[^"]*"\s*\}\s*\n?(?:```\s*\n?)?(?:\n?\[[\w, ]+ \d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})? [^\]]*\]\s*)?/g;
+
+/** Strip ANSI escape sequences (e.g. \x1b[33m) from terminal output. */
+// eslint-disable-next-line no-control-regex
+const stripAnsi = (s: string) => s.replace(/\x1b\[\d*(?:;\d+)*m/g, '');
+
+const UPLOAD_MANIFEST_RE = /\s*<nerve-upload-manifest>([\s\S]*?)<\/nerve-upload-manifest>\s*$/;
+
+function extractUploadAttachments(rawText: string): {
+  cleanedText: string;
+  uploadAttachments?: UploadAttachmentDescriptor[];
+} {
+  const match = rawText.match(UPLOAD_MANIFEST_RE);
+  if (!match) return { cleanedText: rawText };
+
+  const cleanedText = rawText.replace(UPLOAD_MANIFEST_RE, '').trimEnd();
+
+  try {
+    const parsed = JSON.parse(match[1]) as { attachments?: UploadAttachmentDescriptor[] };
+    if (!Array.isArray(parsed.attachments) || parsed.attachments.length === 0) {
+      return { cleanedText };
+    }
+    return {
+      cleanedText,
+      uploadAttachments: parsed.attachments,
+    };
+  } catch {
+    return { cleanedText: rawText };
+  }
+}
+
+/**
+ * Split system event lines out of a user message text.
+ * Consecutive non-system lines are joined back into a single user segment.
+ */
+function splitSystemEvents(text: string): Array<{ role: 'event' | 'user'; text: string }> {
+  const segments: Array<{ role: 'event' | 'user'; text: string }> = [];
+  let userBuffer: string[] = [];
+  let sawSystemEvent = false;
+
+  const flushUser = () => {
+    const joined = userBuffer.join('\n').trim();
+    if (joined) segments.push({ role: 'user', text: joined });
+    userBuffer = [];
+  };
+
+  for (const line of text.split('\n')) {
+    if (SYSTEM_EVENT_LINE.test(line)) {
+      flushUser();
+      segments.push({ role: 'event', text: stripAnsi(line) });
+      sawSystemEvent = true;
+    } else {
+      const trimmed = line.trim();
+      if (sawSystemEvent) {
+        if (!trimmed || SYSTEM_EVENT_FOLLOWUP_LINE.test(trimmed)) {
+          continue;
+        }
+        sawSystemEvent = false;
+      }
+      userBuffer.push(line);
+    }
+  }
+  flushUser();
+  return segments;
+}
+
+// ─── Tool blocks ───────────────────────────────────────────────────────────────
+
+/** A tool call block as a tool row: what the call does, with its arguments kept for diffs and file views. */
+function toolCallRow(block: ContentBlock, timestamp: Date): ChatMsg {
+  const rawArgs = block.input || block.arguments || {};
+  const args: Record<string, unknown> = typeof rawArgs === 'string'
+    ? (() => { try { return JSON.parse(rawArgs); } catch { return { value: rawArgs }; } })()
+    : rawArgs;
+  const desc = describeToolUse(block.name || 'unknown', args) || block.name || 'unknown';
+  return {
+    role: 'tool',
+    html: renderMarkdown(desc),
+    rawText: `**tool:** \`${block.name}\`\n\`\`\`json\n${JSON.stringify(args, null, 2)}\n\`\`\``,
+    timestamp,
+    streaming: false,
+  };
+}
+
+/** The row line for a result that has no call beside it: the tool, when known, and the start of the result. */
+function resultRowDescription(block: ContentBlock, text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const preview = flat.length > 80 ? flat.slice(0, 80) + '\u2026' : flat;
+  const label = block.toolName ? `${block.toolName} result` : 'tool result';
+  return preview ? `${label}: ${preview}` : label;
+}
+
+/**
+ * Add a tool call or tool result block to one entry's rows. A result goes on
+ * the call it answers: the call its toolCallId names, or else the call just
+ * before it.
+ *
+ * A result with no call in the entry is a row of its own. Inside another entry
+ * (a nested tool entry, a user turn, an assistant message) it carries the result
+ * as toolResult, so it stays in the transcript and opens to its text like a
+ * call's result. An entry that is itself a tool result (role toolResult or tool)
+ * gives a raw result row with no toolResult, which groupToolMessages hides
+ * unless it holds edits or writes, as it hides top-level toolResult entries.
+ */
+function appendToolBlock(
+  rows: ChatMsg[],
+  calls: Map<string, ChatMsg>,
+  block: ContentBlock,
+  timestamp: Date,
+  options: { keepUnansweredResults: boolean },
+): void {
+  if (isToolCallBlock(block)) {
+    const row = toolCallRow(block, timestamp);
+    if (block.id) calls.set(block.id, row);
+    rows.push(row);
+    return;
+  }
+
+  const text = toolResultText(block);
+  const previous = rows[rows.length - 1];
+  const named = block.toolCallId ? calls.get(block.toolCallId) : undefined;
+  // Only a call row: a text run of a tool-role entry is a tool row too
+  const previousCall = previous?.role === 'tool' && previous.rawText.startsWith('**tool:**') ? previous : undefined;
+  const call = named ?? previousCall;
+  if (call && call.toolResult === undefined) {
+    call.toolResult = text;
+    return;
+  }
+  if (options.keepUnansweredResults) {
+    rows.push({
+      role: 'toolResult',
+      html: esc(resultRowDescription(block, text)),
+      rawText: text,
+      timestamp,
+      streaming: false,
+      toolResult: text,
+    });
+    return;
+  }
+  rows.push({ role: 'toolResult', html: renderMarkdown(text), rawText: text, timestamp, streaming: false });
+}
+
+export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: string } = {}): ChatMsg[] {
+  const ts = m.timestamp || m.createdAt || m.ts || null;
+  const parsedTimestamp = ts ? new Date(ts as string | number) : null;
+  const hasPersistedTimestamp = Boolean(parsedTimestamp && Number.isFinite(parsedTimestamp.getTime()));
+  const timestamp = hasPersistedTimestamp ? parsedTimestamp as Date : new Date();
+
+  // Interleave assistant messages with array content containing tool calls, results or thinking
+  if (m.role === 'assistant' && Array.isArray(m.content)) {
+    const hasTools = (m.content as ContentBlock[]).some(
+      b => isToolCallBlock(b) || isToolResultBlock(b),
+    );
+    const hasThinking = (m.content as ContentBlock[]).some(
+      b => b.type === 'thinking',
+    );
+
+    if (hasTools || hasThinking) {
+      const result: ChatMsg[] = [];
+      const calls = new Map<string, ChatMsg>();
+      let textBuffer = '';
+      const contentImages = extractImageBlocks(m.content as ContentBlock[]);
+
+      const flushText = () => {
+        if (!textBuffer.trim()) { textBuffer = ''; return; }
+        const displayText = stripInternalRuntimeContext(textBuffer.trim());
+        if (!displayText) { textBuffer = ''; return; }
+        const { cleaned: ttsStripped } = extractTTSMarkers(displayText);
+        const { cleaned: chartCleaned, charts } = extractChartMarkers(ttsStripped);
+        const { cleaned, images: extractedImages } = extractImages(chartCleaned);
+        if (cleaned.trim() || extractedImages.length > 0) {
+          result.push({
+            role: 'assistant',
+            html: renderMarkdown(cleaned),
+            rawText: cleaned,
+            timestamp,
+            streaming: false,
+            ...(charts.length > 0 ? { charts } : {}),
+            ...(extractedImages.length > 0 ? { extractedImages } : {}),
+          });
+        }
+        textBuffer = '';
+      };
+
+      for (const block of m.content as ContentBlock[]) {
+        if (block.type === 'thinking') {
+          flushText();
+          const thinkingContent = (block as unknown as { thinking?: string }).thinking || block.text || '';
+          if (thinkingContent.trim()) {
+            result.push({
+              role: 'assistant',
+              html: renderMarkdown(thinkingContent),
+              rawText: thinkingContent,
+              timestamp,
+              isThinking: true,
+            });
+          }
+        } else if (block.type === 'text' && block.text) {
+          textBuffer += (textBuffer ? '\n' : '') + block.text;
+        } else if (isToolCallBlock(block) || isToolResultBlock(block)) {
+          flushText();
+          appendToolBlock(result, calls, block, timestamp, { keepUnansweredResults: true });
+        }
+      }
+      flushText(); // Final text block
+
+      // Attach any image content blocks to the result: inline data as images, gateway-hosted
+      // attachments (generated images) as extracted images loaded through the media proxy.
+      const gatewayImages = extractGatewayMediaImages(m.content as ContentBlock[]);
+      if (contentImages.length > 0 || gatewayImages.length > 0) {
+        // Find last assistant message to attach images to, or create one
+        const lastAssistant = [...result].reverse().find(r => r.role === 'assistant' || r.role === m.role as ChatMsgRole);
+        if (lastAssistant) {
+          if (contentImages.length > 0) lastAssistant.images = [...(lastAssistant.images || []), ...contentImages];
+          if (gatewayImages.length > 0) {
+            lastAssistant.extractedImages = dedupeExtractedImages([...(lastAssistant.extractedImages || []), ...gatewayImages]);
+          }
+        } else {
+          result.push({
+            role: m.role as ChatMsgRole,
+            html: '',
+            rawText: '',
+            timestamp,
+            ...(contentImages.length > 0 ? { images: contentImages } : {}),
+            ...(gatewayImages.length > 0 ? { extractedImages: gatewayImages } : {}),
+          });
+        }
+      }
+
+      return result;
+    }
+  }
+
+  // Tool blocks in any other entry are tool rows as well: an OpenClaw nested tool
+  // entry (role `custom`) holds a call and its result, and an Anthropic-style user
+  // turn can carry results. The blocks are read in recorded order, as the assistant
+  // path reads them: each run of other blocks between tool blocks is read as a
+  // normal message of the entry's own role, and runs stay separate rows.
+  if (m.role !== 'assistant' && Array.isArray(m.content)) {
+    const blocks = m.content as ContentBlock[];
+    const isToolBlock = (b: ContentBlock) => isToolCallBlock(b) || isToolResultBlock(b);
+    if (blocks.some(isToolBlock)) {
+      const rows: ChatMsg[] = [];
+      const calls = new Map<string, ChatMsg>();
+      const keepUnansweredResults = m.role !== 'toolResult' && m.role !== 'tool';
+      let run: ContentBlock[] = [];
+      const flushRun = () => {
+        const shown = run.some((b) => (b.type === 'text' && Boolean(b.text?.trim())) || b.type === 'image');
+        if (shown) rows.push(...splitToolCallMessage({ ...m, content: run }, options));
+        run = [];
+      };
+      for (const block of blocks) {
+        if (!isToolBlock(block)) {
+          run.push(block);
+          continue;
+        }
+        flushRun();
+        appendToolBlock(rows, calls, block, timestamp, { keepUnansweredResults });
+      }
+      flushRun();
+      return rows;
+    }
+  }
+
+  // Normal message (no tool blocks)
+  let rawText = extractText(m);
+  if (m.role === 'assistant') {
+    rawText = stripInternalRuntimeContext(rawText);
+  }
+
+  // Strip gateway decorations from user messages
+  let isVoice = false;
+  if (m.role === 'user') {
+    rawText = rawText.replace(TTS_SYSTEM_HINT_RE, '');
+    rawText = rawText.replace(WEBCHAT_ENVELOPE_RE, '');
+    // Detect voice messages before stripping the marker
+    isVoice = /\[voice\]\s/.test(rawText);
+    // Strip the [voice] prefix tag (internal marker for TTS hint injection)
+    rawText = rawText.replace(/^\[voice\]\s*/, '');
+    // After all decorations are removed, a voice-only message with no
+    // transcription text becomes empty: drop it to avoid a ghost bubble.
+    if (!rawText.trim()) return [];
+  }
+
+  const { cleanedText: uploadManifestStripped, uploadAttachments } = m.role === 'user'
+    ? extractUploadAttachments(rawText)
+    : { cleanedText: rawText, uploadAttachments: undefined };
+
+  rawText = uploadManifestStripped;
+
+  // Split system events out of user messages into separate event bubbles
+  if (m.role === 'user' && SYSTEM_EVENT_LINE.test(rawText)) {
+    const segments = splitSystemEvents(rawText);
+    if (segments.some(s => s.role === 'event')) {
+      return segments.map(seg => {
+        const { cleaned: ttsStripped } = extractTTSMarkers(seg.text);
+        const { cleaned: chartCleaned, charts } = extractChartMarkers(ttsStripped);
+        return {
+          role: seg.role as ChatMsgRole,
+          html: renderMarkdown(chartCleaned),
+          rawText: chartCleaned,
+          timestamp,
+          streaming: false,
+          ...(charts.length > 0 ? { charts } : {}),
+          ...(isVoice && seg.role === 'user' ? { isVoice: true } : {}),
+          ...(uploadAttachments && seg.role === 'user' ? { uploadAttachments } : {}),
+        };
+      });
+    }
+  }
+
+  const { cleaned: ttsStripped } = extractTTSMarkers(rawText);
+  const { cleaned: chartCleaned, charts } = extractChartMarkers(ttsStripped);
+  const isAssistant = m.role === 'assistant';
+  const { cleaned: text, images: extractedImages } = isAssistant
+    ? extractImages(chartCleaned)
+    : { cleaned: chartCleaned, images: [] };
+  const legacyExtractedImages = extractLegacyMessageImages(m, {
+    sessionKey: options.sessionKey,
+    messageTimestampMs: hasPersistedTimestamp ? timestamp.getTime() : undefined,
+  });
+  const combinedExtractedImages = dedupeExtractedImages([...extractedImages, ...legacyExtractedImages]);
+
+  // Extract image content blocks (base64 images from gateway)
+  const contentImages = Array.isArray(m.content) ? extractImageBlocks(m.content as ContentBlock[]) : [];
+
+  // Tag system notifications (subagent/cron completions) for collapsible strip rendering
+  const sysNotif = m.role === 'user' ? detectSystemNotification(rawText) : { match: false, label: '' };
+
+  return [{
+    role: m.role as ChatMsgRole,
+    html: renderMarkdown(text),
+    rawText: text,
+    timestamp,
+    streaming: false,
+    ...(charts.length > 0 ? { charts } : {}),
+    ...(combinedExtractedImages.length > 0 ? { extractedImages: combinedExtractedImages } : {}),
+    ...(contentImages.length > 0 ? { images: contentImages } : {}),
+    ...(uploadAttachments ? { uploadAttachments } : {}),
+    ...(isVoice ? { isVoice: true } : {}),
+    ...(sysNotif.match ? { isSystemNotification: true, systemLabel: sysNotif.label } : {}),
+  }];
+}
+
+// ─── Grouping ──────────────────────────────────────────────────────────────────
+
+/** Collapse consecutive tool messages into grouped bubbles. */
+export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
+  const grouped: ChatMsg[] = [];
+  let toolBuffer: ChatMsg[] = [];
+  // Images rescued from dropped tool results: attach to next assistant message
+  let pendingImages: MessageImage[] = [];
+
+  const flushTools = () => {
+    if (toolBuffer.length === 0) return;
+
+    // Filter out raw tool result messages that don't contain edit/write content.
+    // Tool_use entries have rawText starting with "**tool:**"; a result that arrived inside
+    // another entry carries toolResult (see appendToolBlock). Both stay. Everything else is a
+    // raw result, kept only if it contains edit blocks (diffs) or write blocks (file views).
+    const filtered: ChatMsg[] = [];
+    for (const t of toolBuffer) {
+      const isToolUse = t.rawText.startsWith('**tool:**');
+      if (isToolUse || t.toolResult !== undefined) {
+        filtered.push(t);
+      } else {
+        // Raw result: only keep if it has edit/write content worth displaying
+        const hasEdits = extractEditBlocks(t.rawText).length > 0;
+        const hasWrites = extractWriteBlocks(t.rawText).length > 0;
+        if (hasEdits || hasWrites) {
+          filtered.push(t);
+        } else if (t.images && t.images.length > 0) {
+          // Rescue images from tool results that would otherwise be dropped.
+          // These get attached to the next assistant message for display.
+          pendingImages.push(...t.images);
+        }
+      }
+    }
+
+    if (filtered.length === 1) {
+      grouped.push(filtered[0]);
+    } else if (filtered.length > 1) {
+      const entries: ToolGroupEntry[] = filtered.map(t => {
+        const plainPreview = decodeHtmlEntities(t.html.replace(/<[^>]*>/g, '').trim());
+        return {
+          html: t.html,
+          rawText: t.rawText,
+          preview: plainPreview || t.rawText.slice(0, 80),
+          ...(t.toolResult !== undefined ? { result: t.toolResult } : {}),
+        };
+      });
+      grouped.push({
+        role: 'tool',
+        html: `Used ${entries.length} tools`,
+        rawText: entries.map(e => e.preview).join('\n'),
+        timestamp: toolBuffer[0].timestamp,
+        toolGroup: entries,
+        // The group is its first call grown longer: keeping that call's id means a group the
+        // operator opened stays open as calls are added (and a single call opened becomes an open group).
+        ...(filtered[0].msgId ? { msgId: filtered[0].msgId } : {}),
+      });
+    }
+    toolBuffer = [];
+  };
+
+  for (const msg of msgs) {
+    if (msg.role === 'tool' || msg.role === 'toolResult') {
+      toolBuffer.push(msg);
+    } else {
+      flushTools();
+      // Attach any rescued images from preceding tool results
+      if (pendingImages.length > 0 && msg.role === 'assistant') {
+        grouped.push({ ...msg, images: [...(msg.images || []), ...pendingImages] });
+        pendingImages = [];
+      } else {
+        grouped.push(msg);
+      }
+    }
+  }
+  flushTools();
+
+  // If images remain after the last flush (no following assistant message),
+  // create a standalone message for them
+  if (pendingImages.length > 0) {
+    const lastTs = grouped.length > 0 ? grouped[grouped.length - 1].timestamp : new Date();
+    grouped.push({
+      role: 'assistant',
+      html: '',
+      rawText: '',
+      timestamp: lastTs,
+      images: pendingImages,
+    });
+    pendingImages = [];
+  }
+
+  return grouped;
+}
+
+// ─── Intermediate tagging ──────────────────────────────────────────────────────
+
+/**
+ * Mark assistant messages that are "intermediate": narration between tool calls,
+ * not the final answer.
+ *
+ * An assistant message is intermediate if it is followed by tool messages before
+ * the next user message (or end of input). processChatMessages calls this once
+ * per turn, so turns whose prompt is hidden are kept apart as well.
+ */
+export function tagIntermediateMessages(msgs: ChatMsg[]): ChatMsg[] {
+  // Work on a shallow copy so we don't mutate the input
+  const tagged = msgs.map(m => ({ ...m }));
+
+  for (let i = 0; i < tagged.length; i++) {
+    if (tagged[i].role !== 'assistant' || tagged[i].isThinking) continue;
+    let hasToolAfter = false;
+    for (let j = i + 1; j < tagged.length; j++) {
+      if (tagged[j].role === 'user') break;
+      if (tagged[j].role === 'tool' || tagged[j].role === 'toolResult' || tagged[j].toolGroup) {
+        hasToolAfter = true;
+        break;
+      }
+    }
+    if (hasToolAfter && !(tagged[i].charts?.length)) {
+      tagged[i].intermediate = true;
+    }
+  }
+
+  return tagged;
+}
+
+// ─── Full pipeline ─────────────────────────────────────────────────────────────
+
+/**
+ * Split raw history into turns. A turn starts at a user message (including
+ * prompts filterMessage hides), at the gateway's turnBoundary marker (left where
+ * it stripped a heartbeat prompt), or when the run changes (other prompts the
+ * gateway hides without a marker).
+ */
+function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
+  const turns: ChatMessage[][] = [];
+  let previousRunId: string | undefined;
+
+  for (const message of messages) {
+    const runId = message.__openclaw?.runId;
+    const startsTurn = message.role === 'user'
+      || message.__openclaw?.turnBoundary === true
+      || Boolean(runId && previousRunId && runId !== previousRunId);
+    if (startsTurn || turns.length === 0) turns.push([]);
+    turns[turns.length - 1].push(message);
+    if (runId) previousRunId = runId;
+  }
+
+  return turns;
+}
+
+/**
+ * Run an arbitrary ChatMessage[] through the same transcript processing pipeline
+ * used by chat.history:
+ *
+ * turns → filter → split → group → tag
+ *
+ * Each turn is processed on its own: otherwise the tool calls of a background
+ * turn with a hidden prompt (heartbeat, wake event) would tag the previous
+ * turn's final answer as intermediate.
+ */
+export function processChatMessages(messages: ChatMessage[], options: { sessionKey?: string } = {}): ChatMsg[] {
+  const tagged = splitIntoTurns(withSearchQueries(stripHeartbeatToolCalls(messages))).flatMap((turn) => {
+    const chatMsgs: ChatMsg[] = turn
+      .filter(filterMessage)
+      .flatMap((message) => withRunTerminal(withSendKey(withSourceIds(splitToolCallMessage(message, options), message), message), message));
+    return tagIntermediateMessages(groupToolMessages(chatMsgs));
+  });
+
+  // Messages the gateway gave no id (older gateways) still need one for React keys.
+  for (const msg of tagged) {
+    if (!msg.msgId) msg.msgId = generateMsgId();
+  }
+  return tagged;
+}
+
+/** What a web search result says it searched for or opened, or null when it says neither. */
+function searchDetails(result: ChatMessage): Record<string, unknown> | null {
+  const text = typeof result.content === 'string'
+    ? result.content
+    : result.content.map((block) => (block.type === 'text' ? block.text ?? '' : '')).join('');
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const { query, queries, action, url, pattern } = parsed;
+    if (!query && !queries && !url && !pattern) return null;
+    return { query, queries, action, url, pattern };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Codex records a web search call before it knows the query
+ * (`{ queryUnavailable: true }`); the query arrives with the result. Copy it
+ * onto the call so its row says what was searched.
+ */
+function withSearchQueries(messages: ChatMessage[]): ChatMessage[] {
+  const found = new Map<string, Record<string, unknown>>();
+  for (const message of messages) {
+    if (message.role !== 'toolResult' || message.toolName !== 'web_search' || !message.toolCallId) continue;
+    const details = searchDetails(message);
+    if (details) found.set(message.toolCallId, details);
+  }
+  if (found.size === 0) return messages;
+
+  return messages.map((message) => {
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) return message;
+    let changed = false;
+    const content = message.content.map((block) => {
+      const details = block.id && block.name === 'web_search' ? found.get(block.id) : undefined;
+      if (!details) return block;
+      changed = true;
+      const known: Record<string, unknown> = { ...(typeof block.arguments === 'object' && block.arguments ? block.arguments : {}) };
+      delete known.queryUnavailable;
+      return { ...block, arguments: { ...known, ...details } };
+    });
+    return changed ? { ...message, content } : message;
+  });
+}
+
+const TRANSCRIPT_ID_PREFIX = 'h-';
+
+/**
+ * Ids taken from the gateway's transcript entry, so a message is the same
+ * message on every history read. History reloads after each tool call during
+ * a run; with fresh ids every reload, whatever the operator had opened (a tool
+ * group, a thinking block) folded shut again and the list remounted.
+ */
+function withSourceIds(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
+  const sourceId = source.__openclaw?.id;
+  if (!sourceId) return parts;
+  return parts.map((part, k) => (part.msgId ? part : { ...part, msgId: `${TRANSCRIPT_ID_PREFIX}${sourceId}-${k}` }));
+}
+
+/**
+ * A prompt keeps the key the gateway recorded it under, so a prompt sent from
+ * this browser can recognise its recorded copy exactly (see recordsPrompt).
+ */
+function withSendKey(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
+  const key = source.idempotencyKey ?? source.__openclaw?.idempotencyKey;
+  if (source.role !== 'user' || !key) return parts;
+  return parts.map((part) => (part.role === 'user' ? { ...part, idempotencyKey: key } : part));
+}
+
+/**
+ * The reply that ended its run keeps the run's id, so the run's live final can
+ * tell it is this reply (mergeFinalMessages). The gateway marks one reply per run.
+ */
+function withRunTerminal(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
+  const runId = source.__openclaw?.runId;
+  if (source.role !== 'assistant' || source.__openclaw?.runTerminal !== true || !runId) return parts;
+  return parts.map((part) => (part.role === 'assistant' && !part.isThinking ? { ...part, terminalRunId: runId } : part));
+}
+
+/**
+ * The id a row took from its gateway transcript entry, or null when it has none:
+ * rows from live events (a chat final carries no transcript id) and rows from
+ * gateways that send no ids get a generated id that means nothing across reads.
+ */
+export function transcriptRowId(msg: ChatMsg): string | null {
+  return msg.msgId?.startsWith(TRANSCRIPT_ID_PREFIX) ? msg.msgId : null;
+}
+
+/**
+ * Load chat history from the gateway, returning fully processed ChatMsg[].
+ *
+ * Pipeline: fetch → turns → filter → split → group → tag
+ *
+ * `onLatestHeartbeat` is called on every successful read with the newest
+ * heartbeat time in this fetched window, or null when it has none.
+ *
+ * The caller is responsible for calling `setMessages(result)`.
+ */
+export async function loadChatHistory(params: {
+  rpc: RpcFn;
+  sessionKey: string;
+  limit?: number;
+  onLatestHeartbeat?: (at: number | null) => void;
+}): Promise<ChatMsg[]> {
+  const { rpc, sessionKey, limit = 100, onLatestHeartbeat } = params;
+
+  const res = await rpc('chat.history', { sessionKey, limit }) as ChatHistoryResponse;
+  const msgs = res?.messages || [];
+  onLatestHeartbeat?.(latestHeartbeatAt(msgs));
+
+  return processChatMessages(msgs, { sessionKey });
+}

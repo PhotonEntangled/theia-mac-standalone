@@ -1,0 +1,1261 @@
+@import "tailwindcss";
+
+/* Don't scan public/ for Tailwind class names — the 3D model files (.glb/.gltf)
+   are hundreds of MB and hang the PostCSS worker (Turbopack panic/timeout). */
+@source not "../public";
+
+:root {
+  --background: #000000;
+  --foreground: #ffffff;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+html:has(.desktop-overlay-root),
+body:has(.desktop-overlay-root) {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent !important;
+}
+
+.desktop-overlay-root {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.desktop-stage {
+  position: relative;
+  width: min(100vw, 100vh);
+  height: min(100vw, 100vh);
+  border-radius: 50%;
+  overflow: hidden;
+  opacity: 1;
+  transition:
+    opacity 180ms ease,
+    filter 180ms ease;
+}
+
+.desktop-stage.is-muted {
+  opacity: 0.35;
+  filter: grayscale(1);
+}
+
+.desktop-ring,
+.desktop-logo {
+  position: absolute;
+  object-fit: contain;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.desktop-ring-outer {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  animation: desktop-spin-rev 18s linear infinite;
+  filter: drop-shadow(0 0 20px rgba(var(--accent-rgb), 0.6));
+}
+
+.desktop-ring-inner {
+  inset: 10%;
+  width: 80%;
+  height: 80%;
+  animation: desktop-spin 9s linear infinite;
+  filter: drop-shadow(0 0 25px rgba(var(--accent-rgb), 0.8));
+}
+
+.desktop-bars {
+  position: absolute;
+  inset: 16.5%;
+  width: 67%;
+  height: 67%;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.55));
+}
+
+.desktop-logo {
+  z-index: 2;
+  inset: 22.5%;
+  width: 55%;
+  height: 55%;
+  filter: drop-shadow(0 0 12px rgba(var(--accent-rgb), 0.75));
+}
+
+@keyframes desktop-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes desktop-spin-rev {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+/* ─── Theme CSS Variables ──────────────────────────────────────────────────── */
+
+html, html[data-theme="arc-reactor"] {
+  --accent-rgb: 34, 211, 238;
+  --accent-hex: #22d3ee;
+  --accent-dim: #0891b2;
+  --accent-dark-rgb: 8, 47, 73;
+  --accent-glow: rgba(34, 211, 238, 0.3);
+  --accent-glow-strong: rgba(34, 211, 238, 0.8);
+  --accent-glow-light: rgba(34, 211, 238, 0.15);
+  --accent-bg: rgba(34, 211, 238, 0.1);
+}
+
+html[data-theme="midnight"] {
+  --accent-rgb: 168, 85, 247;
+  --accent-hex: #a855f7;
+  --accent-dim: #7e22ce;
+  --accent-dark-rgb: 46, 16, 101;
+  --accent-glow: rgba(168, 85, 247, 0.3);
+  --accent-glow-strong: rgba(168, 85, 247, 0.8);
+  --accent-glow-light: rgba(168, 85, 247, 0.15);
+  --accent-bg: rgba(168, 85, 247, 0.1);
+}
+
+html[data-theme="crimson"] {
+  --accent-rgb: 239, 68, 68;
+  --accent-hex: #ef4444;
+  --accent-dim: #b91c1c;
+  --accent-dark-rgb: 69, 10, 10;
+  --accent-glow: rgba(239, 68, 68, 0.3);
+  --accent-glow-strong: rgba(239, 68, 68, 0.8);
+  --accent-glow-light: rgba(239, 68, 68, 0.15);
+  --accent-bg: rgba(239, 68, 68, 0.1);
+}
+
+html[data-theme="matrix"] {
+  --accent-rgb: 34, 197, 94;
+  --accent-hex: #22c55e;
+  --accent-dim: #15803d;
+  --accent-dark-rgb: 5, 46, 22;
+  --accent-glow: rgba(34, 197, 94, 0.3);
+  --accent-glow-strong: rgba(34, 197, 94, 0.8);
+  --accent-glow-light: rgba(34, 197, 94, 0.15);
+  --accent-bg: rgba(34, 197, 94, 0.1);
+}
+
+/* ─── Color class overrides for non-default themes ─────────────────────────── */
+
+html:not([data-theme="arc-reactor"]) {
+
+  /* Text */
+  .text-cyan-300  { color: rgba(var(--accent-rgb), 0.9); }
+  .text-cyan-400  { color: var(--accent-hex); }
+  .text-cyan-500  { color: rgba(var(--accent-rgb), 0.65); }
+  .text-cyan-600  { color: rgba(var(--accent-rgb), 0.45); }
+
+  /* Borders */
+  .border-cyan-400   { border-color: var(--accent-hex); }
+  .border-cyan-500   { border-color: rgba(var(--accent-rgb), 0.65); }
+
+  /* Backgrounds */
+  .bg-cyan-400  { background-color: var(--accent-hex); }
+  .bg-cyan-500  { background-color: var(--accent-hex); }
+  .bg-cyan-900\/50  { background-color: rgba(var(--accent-rgb), 0.08); }
+  .bg-cyan-900\/60  { background-color: rgba(var(--accent-rgb), 0.12); }
+  .bg-cyan-950\/10  { background-color: rgba(var(--accent-rgb), 0.04); }
+  .bg-cyan-950\/20  { background-color: rgba(var(--accent-rgb), 0.06); }
+  .bg-cyan-950\/30  { background-color: rgba(var(--accent-rgb), 0.08); }
+  .bg-cyan-500\/20  { background-color: rgba(var(--accent-rgb), 0.12); }
+  .bg-cyan-500\/30  { background-color: rgba(var(--accent-rgb), 0.18); }
+  .bg-cyan-500\/50  { background-color: rgba(var(--accent-rgb), 0.35); }
+
+  /* Hover states */
+  .hover\:text-cyan-300:hover  { color: rgba(var(--accent-rgb), 0.9); }
+  .hover\:text-cyan-400:hover  { color: var(--accent-hex); }
+  .hover\:border-cyan-400:hover { border-color: var(--accent-hex); }
+  .hover\:bg-cyan-900\/80:hover { background-color: rgba(var(--accent-rgb), 0.15); }
+  .hover\:bg-cyan-500\/30:hover { background-color: rgba(var(--accent-rgb), 0.18); }
+  .group:hover .group-hover\:text-cyan-300 { color: rgba(var(--accent-rgb), 0.9); }
+  .group:hover .group-hover\:bg-cyan-400   { background-color: var(--accent-hex); }
+
+  /* Focus states */
+  .focus\:border-cyan-400:focus { border-color: var(--accent-hex); }
+}
+
+/* ─── Music equalizer bars animation ────────────────────────────────────────── */
+
+@keyframes music-bar {
+  0%, 100% { transform: scaleY(0.4); }
+  50%       { transform: scaleY(1.0); }
+}
+
+/* ─── X-ray animation ───────────────────────────────────────────────────────── */
+
+@keyframes xray-sweep {
+  0%   { top: 0%; }
+  50%  { top: calc(100% - 2px); }
+  100% { top: 0%; }
+}
+
+.animate-xray-sweep {
+  animation: xray-sweep 2s ease-in-out infinite;
+}
+
+/* ─── News headline ticker (horizontal) ─────────────────────────────────────── */
+
+@keyframes ticker-scroll {
+  0%   { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+/* ─── Top stories ticker (vertical scroll-up) ────────────────────────────────── */
+
+@keyframes scroll-up {
+  0%   { transform: translateY(0); }
+  100% { transform: translateY(-50%); }
+}
+
+/* ─── Speaker rings on the Devices page ──────────────────────────────────────── */
+
+@keyframes speaker-ring-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.4; }
+  50% { transform: scale(1.065); opacity: 1; }
+}
+
+.speaker-ring-live {
+  animation: speaker-ring-pulse 1.45s ease-in-out infinite;
+}
+
+@keyframes speaker-wave {
+  0%, 100% { transform: scaleY(0.28); }
+  50% { transform: scaleY(1); }
+}
+
+.speaker-wave-bar {
+  transform-origin: center;
+  animation: speaker-wave 0.9s ease-in-out infinite;
+}
+
+/* ─── Map marker pulse ring ──────────────────────────────────────────────────── */
+
+@keyframes pulse-ring {
+  0%   { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.7); }
+  70%  { box-shadow: 0 0 0 14px rgba(34, 211, 238, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0); }
+}
+
+.jarvis-map-marker {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #22d3ee;
+  border: 2px solid rgba(34, 211, 238, 0.4);
+  animation: pulse-ring 2s ease-out infinite;
+  cursor: pointer;
+}
+
+.jarvis-map-marker-user {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #a78bfa;
+  border: 2px solid rgba(167, 139, 250, 0.4);
+  animation: pulse-ring 2s ease-out infinite;
+  cursor: pointer;
+}
+
+/* ─── HUD widget system ────────────────────────────────────────────────────
+   Shared by the panel frame (HUDModule), the widget kit, and generated
+   widgets. Colours follow the theme through --accent-rgb. */
+
+:root {
+  /* See-through: the scene behind a plate should stay readable through it. */
+  --hud-glass: rgba(4, 16, 26, 0.36);
+  --hud-ink: #e8f6ff;
+  --hud-ink-dim: rgba(200, 230, 245, 0.56);
+  --hud-ink-faint: rgba(200, 230, 245, 0.28);
+  --hud-amber: #ffb547;
+  --hud-red: #ff5a6e;
+  --hud-violet: #b79cff;
+  --hud-mint: #7cf5c4;
+  --hud-chamfer: 14px;
+}
+
+@property --hud-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.hud-font { font-family: var(--font-hud), var(--font-geist-sans), system-ui, sans-serif; }
+.hud-num  { font-family: var(--font-hud), system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+
+/* The glass plate. Chamfered top-right and bottom-left corners. */
+.hud-plate {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  clip-path: polygon(0 0, calc(100% - var(--hud-chamfer)) 0, 100% var(--hud-chamfer), 100% 100%, var(--hud-chamfer) 100%, 0 calc(100% - var(--hud-chamfer)));
+  background:
+    linear-gradient(180deg, rgba(var(--accent-rgb), 0.07) 0%, rgba(var(--accent-rgb), 0.015) 38%, transparent 100%),
+    var(--hud-glass);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+
+/* Fine scanline texture — barely there, reads as projection. */
+.hud-plate::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 3px);
+  z-index: 0;
+}
+
+/* The frame + living edge, drawn as a masked border so it follows the chamfer. */
+.hud-edge {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  clip-path: inherit;
+  padding: 1px;
+  background:
+    conic-gradient(from var(--hud-angle), transparent 0deg, transparent 300deg, rgba(var(--accent-rgb), 0.95) 340deg, transparent 360deg),
+    linear-gradient(rgba(var(--accent-rgb), 0.22), rgba(var(--accent-rgb), 0.22));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  z-index: 3;
+}
+.hud-edge.is-live { animation: hud-orbit 3.2s linear infinite; }
+.hud-edge.is-once { animation: hud-orbit 1.1s cubic-bezier(.6,.1,.3,1) 1; }
+
+@keyframes hud-orbit { to { --hud-angle: 360deg; } }
+
+/*
+ * Frames other than the instrument panel. --frame-rgb is the frame's tint
+ * (the theme accent unless a tone is set); content keeps --accent-rgb.
+ */
+
+/* Card: liquid glass. Rounded, no header rail, a soft highlight along the top edge. */
+.hud-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 20px;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 80% at 0% 0%, rgba(var(--frame-rgb), 0.10), transparent 60%),
+    linear-gradient(165deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.02) 42%, rgba(255, 255, 255, 0.04)),
+    var(--hud-glass);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 0 0 1px rgba(var(--frame-rgb), 0.08),
+    0 18px 44px rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  transition: border-color .25s, box-shadow .25s;
+}
+.hud-card.is-live {
+  border-color: rgba(var(--frame-rgb), 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 0 0 1px rgba(var(--frame-rgb), 0.12),
+    0 18px 44px rgba(0, 0, 0, 0.34),
+    0 0 26px rgba(var(--frame-rgb), 0.16);
+}
+
+/* Bare: no plate. The widget is its own shape, floating on the HUD. */
+.hud-bare {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 16px;
+  outline: 1px dashed transparent;
+  outline-offset: -1px;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.75);
+  transition: outline-color .2s, background-color .2s;
+}
+/* Only while it is being handled, so its edges can be found. */
+.hud-bare.is-live { outline-color: rgba(var(--frame-rgb), 0.28); background: rgba(2, 10, 18, 0.18); }
+.hud-bare.is-backed {
+  background: var(--hud-glass);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  outline: 1px solid rgba(var(--frame-rgb), 0.3);
+}
+
+/* Media: edge to edge. A thin rim and nothing else between the user and the picture. */
+.hud-media {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  background: rgba(2, 8, 14, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.42);
+  transition: border-color .25s, box-shadow .25s;
+}
+.hud-media.is-live {
+  border-color: rgba(var(--frame-rgb), 0.55);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.42), 0 0 28px rgba(var(--frame-rgb), 0.18);
+}
+
+/* The title and controls for frames without a header rail. Appears on hover. */
+.hud-strip {
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(2, 10, 18, 0.82), rgba(2, 10, 18, 0.5) 60%, transparent);
+  transition: opacity .18s;
+}
+.hud-strip.is-shown, .hud-strip:focus-within { opacity: 1; pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .hud-card, .hud-bare, .hud-media, .hud-strip { transition: none; }
+}
+
+/* Chamfer hairlines that complete the frame on the cut corners. */
+.hud-cut {
+  position: absolute;
+  width: calc(var(--hud-chamfer) * 1.4142);
+  height: 1px;
+  background: rgba(var(--accent-rgb), 0.55);
+  pointer-events: none;
+  z-index: 4;
+}
+.hud-cut.tr { top: 0; right: 0; transform-origin: right top; transform: rotate(45deg); }
+.hud-cut.bl { bottom: 0; left: 0; transform-origin: left bottom; transform: rotate(45deg); }
+
+.hud-pip {
+  width: 6px; height: 6px;
+  background: rgb(var(--accent-rgb));
+  box-shadow: 0 0 8px rgba(var(--accent-rgb), 0.9);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  animation: hud-pip 2.4s ease-in-out infinite;
+}
+@keyframes hud-pip { 0%, 100% { opacity: 1 } 50% { opacity: 0.35 } }
+
+.hud-iconbtn {
+  display: grid; place-items: center;
+  width: 22px; height: 22px;
+  color: rgba(var(--accent-rgb), 0.6);
+  transition: color .15s, background-color .15s;
+}
+.hud-iconbtn:hover { color: var(--hud-ink); background: rgba(var(--accent-rgb), 0.14); }
+.hud-iconbtn.danger:hover { color: var(--hud-red); background: rgba(255, 90, 110, 0.12); }
+.hud-iconbtn:focus-visible, .hud-btn:focus-visible, .hud-chip:focus-visible {
+  outline: 1px solid rgb(var(--accent-rgb)); outline-offset: 2px;
+}
+
+/* Kit controls */
+.hud-label {
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: var(--hud-ink-dim);
+}
+.hud-btn {
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px;
+  padding: 0 14px;
+  font-family: var(--font-hud), system-ui, sans-serif;
+  font-size: 12px; font-weight: 600; letter-spacing: 0.06em;
+  color: var(--hud-ink);
+  background: rgba(var(--accent-rgb), 0.08);
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+  transition: background-color .15s, border-color .15s, transform .1s, box-shadow .15s;
+  cursor: pointer;
+}
+.hud-btn:hover { background: rgba(var(--accent-rgb), 0.2); border-color: rgba(var(--accent-rgb), 0.8); }
+.hud-btn:active { transform: scale(0.97); }
+.hud-btn.primary { background: rgba(var(--accent-rgb), 0.85); color: #001018; border-color: transparent; }
+.hud-btn.primary:hover { background: rgb(var(--accent-rgb)); box-shadow: 0 0 18px rgba(var(--accent-rgb), 0.5); }
+.hud-btn.danger { background: rgba(255, 90, 110, 0.1); border-color: rgba(255, 90, 110, 0.45); color: #ffd6dc; }
+.hud-btn.danger:hover { background: rgba(255, 90, 110, 0.24); border-color: var(--hud-red); }
+.hud-btn:disabled { opacity: .45; pointer-events: none; }
+
+.hud-chip {
+  padding: 6px 12px;
+  font-size: 12.5px;
+  color: var(--hud-ink);
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+  background: rgba(var(--accent-rgb), 0.05);
+  border-radius: 999px;
+  transition: background-color .15s, border-color .15s, color .15s;
+  cursor: pointer;
+}
+.hud-chip:hover { border-color: rgba(var(--accent-rgb), 0.8); background: rgba(var(--accent-rgb), 0.16); }
+.hud-chip.is-picked { background: rgba(var(--accent-rgb), 0.85); color: #001018; border-color: transparent; }
+
+.hud-range {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 22px; background: transparent; cursor: pointer;
+}
+.hud-range::-webkit-slider-runnable-track {
+  height: 3px;
+  background: linear-gradient(90deg, rgb(var(--accent-rgb)) var(--fill, 50%), rgba(255, 255, 255, 0.12) var(--fill, 50%));
+}
+.hud-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px; height: 14px; margin-top: -5.5px;
+  background: #001018;
+  border: 2px solid rgb(var(--accent-rgb));
+  transform: rotate(45deg);
+  box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.7);
+}
+
+.hud-scroll { scrollbar-width: thin; scrollbar-color: rgba(var(--accent-rgb), 0.25) transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-edge.is-live, .hud-edge.is-once, .hud-pip { animation: none; }
+}
+
+/* ─── Holographic glass HUD ────────────────────────────────────────────────
+   Frosted glass projected like a Stark-lab hologram: angular cut corners,
+   glowing corner brackets, a lit rim tinted by the theme accent, tick-mark
+   rules and readout type. Class names: .jv-glass / .jv-glass-strong /
+   .jv-group for surfaces; .jv-btn, .jv-toggle, .jv-seg, .jv-input, .jv-tile,
+   .jv-nav-item for controls; .jv-page for the full-screen field. */
+
+/* In the components layer so Tailwind utilities (fixed, absolute, h-*, …)
+   still override these when both are on one element. */
+@layer components {
+
+:root {
+  --jv-void: #02050b;
+  --jv-fill: rgba(120, 190, 255, 0.055);
+  --jv-fill-strong: rgba(6, 14, 26, 0.78);
+  --jv-rim-soft: rgba(var(--accent-rgb), 0.12);
+  --jv-ink: #ecf7ff;
+  --jv-mist: rgba(214, 236, 255, 0.68);
+  --jv-faint: rgba(200, 228, 255, 0.44);
+  --jv-ghost: rgba(200, 228, 255, 0.24);
+  --jv-ok: #5ef2c0;
+  --jv-warn: #ffc95c;
+  --jv-bad: #ff8a9a;
+  --jv-cut: 14px;
+  --jv-cut-sm: 8px;
+  --jv-blur: blur(26px) saturate(170%);
+  --jv-glow: rgba(var(--accent-rgb), 0.55);
+  --chrome-left: 0px;
+}
+
+/* hiddenInset puts the close / minimise / zoom buttons over our content on
+   macOS. They also slide in over the page in fullscreen when the pointer
+   reaches the top, so the space is reserved in both modes. */
+html[data-platform="darwin"][data-electron="true"] { --chrome-left: 76px; }
+
+.jv-drag { -webkit-app-region: drag; }
+.jv-drag button, .jv-drag a, .jv-drag input, .jv-drag select, .jv-drag textarea,
+.jv-drag [role="switch"], .jv-drag [role="tab"], .jv-no-drag { -webkit-app-region: no-drag; }
+
+.jv-title { font-family: var(--font-hud), var(--font-geist-sans), system-ui, sans-serif; letter-spacing: 0.02em; }
+.jv-sans  { font-family: var(--font-geist-sans), system-ui, sans-serif; }
+.jv-readout {
+  font-family: var(--font-hud), system-ui, sans-serif;
+  font-size: 10.5px; letter-spacing: 0.2em; text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  color: var(--jv-faint);
+}
+.jv-glow-text { color: rgb(var(--accent-rgb)); text-shadow: 0 0 12px rgba(var(--accent-rgb), 0.7); }
+
+/* Angular shapes */
+.jv-chamfer    { clip-path: polygon(var(--jv-cut) 0, 100% 0, 100% calc(100% - var(--jv-cut)), calc(100% - var(--jv-cut)) 100%, 0 100%, 0 var(--jv-cut)); }
+.jv-chamfer-sm { clip-path: polygon(var(--jv-cut-sm) 0, 100% 0, 100% calc(100% - var(--jv-cut-sm)), calc(100% - var(--jv-cut-sm)) 100%, 0 100%, 0 var(--jv-cut-sm)); }
+.jv-hex        { clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); }
+
+/* The full-screen field: theme-tinted light pools, a fine grid that fades
+   toward the edges, and barely-there scanlines. */
+.jv-page {
+  position: relative;
+  background:
+    radial-gradient(60% 50% at 12% 0%, rgba(var(--accent-rgb), 0.16) 0%, transparent 60%),
+    radial-gradient(50% 45% at 100% 100%, rgba(var(--accent-rgb), 0.08) 0%, transparent 65%),
+    var(--jv-void);
+  color: var(--jv-ink);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+.jv-page::before {
+  content: '';
+  position: absolute; inset: 0;
+  pointer-events: none; z-index: 0;
+  background:
+    linear-gradient(rgba(var(--accent-rgb), 0.07) 1px, transparent 1px) 0 0 / 56px 56px,
+    linear-gradient(90deg, rgba(var(--accent-rgb), 0.07) 1px, transparent 1px) 0 0 / 56px 56px;
+  -webkit-mask: radial-gradient(80% 70% at 50% 40%, #000 0%, transparent 85%);
+  mask: radial-gradient(80% 70% at 50% 40%, #000 0%, transparent 85%);
+}
+.jv-page::after {
+  content: '';
+  position: absolute; inset: 0;
+  pointer-events: none; z-index: 0;
+  background: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 3px);
+}
+.jv-page > * { position: relative; z-index: 1; }
+
+/* ── Surfaces ──────────────────────────────────────────────────────────── */
+
+.jv-glass, .jv-glass-strong, .jv-group {
+  position: relative;
+  isolation: isolate;
+  background:
+    linear-gradient(160deg, rgba(var(--accent-rgb), 0.09) 0%, rgba(255, 255, 255, 0.015) 38%, transparent 70%),
+    var(--jv-fill);
+  backdrop-filter: var(--jv-blur);
+  -webkit-backdrop-filter: var(--jv-blur);
+  border-radius: 3px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    inset 0 0 30px -10px rgba(var(--accent-rgb), 0.18);
+}
+.jv-glass-strong {
+  background:
+    linear-gradient(165deg, rgba(var(--accent-rgb), 0.1) 0%, rgba(255, 255, 255, 0.02) 30%, transparent 65%),
+    var(--jv-fill-strong);
+  clip-path: polygon(var(--jv-cut) 0, 100% 0, 100% calc(100% - var(--jv-cut)), calc(100% - var(--jv-cut)) 100%, 0 100%, 0 var(--jv-cut));
+  --jv-cut: 22px;
+}
+
+/* Lit rim — brightest top-left, accent through the middle. */
+.jv-glass::before, .jv-glass-strong::before, .jv-group::before {
+  content: '';
+  position: absolute; inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  z-index: -1;
+  background: linear-gradient(140deg,
+    rgba(255, 255, 255, 0.4) 0%,
+    rgba(var(--accent-rgb), 0.5) 18%,
+    rgba(var(--accent-rgb), 0.12) 45%,
+    rgba(var(--accent-rgb), 0.06) 70%,
+    rgba(var(--accent-rgb), 0.35) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* The rim follows the chamfer on the big sheet. */
+.jv-glass-strong::before { clip-path: inherit; }
+
+/* Corner brackets. */
+.jv-glass::after, .jv-glass-strong::after, .jv-brackets::after {
+  --c: rgba(var(--accent-rgb), 0.9);
+  --l: 12px;
+  --w: 1.5px;
+  content: '';
+  position: absolute; inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  background:
+    linear-gradient(var(--c), var(--c)) 0 0 / var(--l) var(--w),
+    linear-gradient(var(--c), var(--c)) 0 0 / var(--w) var(--l),
+    linear-gradient(var(--c), var(--c)) 100% 0 / var(--l) var(--w),
+    linear-gradient(var(--c), var(--c)) 100% 0 / var(--w) var(--l),
+    linear-gradient(var(--c), var(--c)) 0 100% / var(--l) var(--w),
+    linear-gradient(var(--c), var(--c)) 0 100% / var(--w) var(--l),
+    linear-gradient(var(--c), var(--c)) 100% 100% / var(--l) var(--w),
+    linear-gradient(var(--c), var(--c)) 100% 100% / var(--w) var(--l);
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 0 3px rgba(var(--accent-rgb), 0.9));
+}
+/* On the chamfered sheet, brackets sit only on the square corners. */
+.jv-glass-strong::after {
+  --l: 22px; --w: 2px;
+  background:
+    linear-gradient(var(--c), var(--c)) 100% 0 / var(--l) var(--w),
+    linear-gradient(var(--c), var(--c)) 100% 0 / var(--w) var(--l),
+    linear-gradient(var(--c), var(--c)) 0 100% / var(--l) var(--w),
+    linear-gradient(var(--c), var(--c)) 0 100% / var(--w) var(--l);
+  background-repeat: no-repeat;
+}
+
+/* Grouped rows, like an instrument panel. */
+.jv-group { overflow: hidden; }
+.jv-row {
+  display: flex; align-items: center; gap: 16px;
+  padding: 14px 18px;
+  min-height: 56px;
+}
+.jv-row + .jv-row { border-top: 1px solid var(--jv-rim-soft); }
+.jv-row-stack { display: block; padding: 16px 18px; }
+.jv-row-stack + .jv-row, .jv-row + .jv-row-stack, .jv-row-stack + .jv-row-stack { border-top: 1px solid var(--jv-rim-soft); }
+.jv-row-title { font-size: 14px; color: var(--jv-ink); line-height: 1.35; }
+.jv-row-desc  { font-size: 12.5px; color: var(--jv-faint); line-height: 1.45; margin-top: 2px; }
+
+/* Section heading: diamond, readout label, then a ruled line with ticks. */
+.jv-section-title {
+  display: flex; align-items: center; gap: 10px;
+  font-family: var(--font-hud), system-ui, sans-serif;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase;
+  color: rgba(var(--accent-rgb), 0.9);
+  text-shadow: 0 0 10px rgba(var(--accent-rgb), 0.45);
+  margin: 0 2px 10px;
+}
+.jv-section-title::before {
+  content: '';
+  width: 6px; height: 6px; flex-shrink: 0;
+  background: rgb(var(--accent-rgb));
+  box-shadow: 0 0 8px rgba(var(--accent-rgb), 0.9);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+.jv-section-title::after {
+  content: '';
+  flex: 1; height: 5px;
+  background:
+    linear-gradient(90deg, rgba(var(--accent-rgb), 0.45), rgba(var(--accent-rgb), 0.05)) 0 50% / 100% 1px no-repeat,
+    repeating-linear-gradient(90deg, rgba(var(--accent-rgb), 0.35) 0 1px, transparent 1px 14px) 0 100% / 100% 3px no-repeat;
+  -webkit-mask: linear-gradient(90deg, #000 40%, transparent);
+  mask: linear-gradient(90deg, #000 40%, transparent);
+}
+
+/* ── Controls ──────────────────────────────────────────────────────────── */
+
+.jv-btn {
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 36px; padding: 0 18px;
+  font-family: var(--font-hud), system-ui, sans-serif;
+  font-size: 12.5px; font-weight: 600; letter-spacing: 0.08em;
+  color: var(--jv-ink);
+  background:
+    linear-gradient(180deg, rgba(var(--accent-rgb), 0.16), rgba(var(--accent-rgb), 0.05));
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  clip-path: polygon(var(--jv-cut-sm) 0, 100% 0, 100% calc(100% - var(--jv-cut-sm)), calc(100% - var(--jv-cut-sm)) 100%, 0 100%, 0 var(--jv-cut-sm));
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  transition: background .18s, box-shadow .18s, transform .12s, color .18s;
+  white-space: nowrap; cursor: pointer;
+  overflow: hidden;
+}
+/* A light sweep across the button on hover. */
+.jv-btn::after {
+  content: '';
+  position: absolute; top: 0; bottom: 0; left: -60%;
+  width: 40%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  transform: skewX(-20deg);
+  opacity: 0;
+  pointer-events: none;
+}
+.jv-btn:hover { background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.3), rgba(var(--accent-rgb), 0.1)); box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 18px -4px var(--jv-glow); }
+.jv-btn:hover::after { opacity: 1; left: 120%; transition: left .6s ease, opacity .1s; }
+.jv-btn:active { transform: scale(0.97); }
+.jv-btn:disabled { opacity: .4; pointer-events: none; }
+.jv-btn.primary {
+  color: #01131b;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgb(var(--accent-rgb)) 60%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 0 24px -4px var(--jv-glow);
+}
+.jv-btn.primary:hover { background: linear-gradient(180deg, rgba(255, 255, 255, 0.65), rgb(var(--accent-rgb)) 55%); }
+.jv-btn.quiet { background: transparent; box-shadow: none; color: var(--jv-mist); }
+.jv-btn.quiet:hover { background: rgba(var(--accent-rgb), 0.08); color: var(--jv-ink); box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.3); }
+.jv-btn.danger { color: #ffe1e5; background: linear-gradient(180deg, rgba(255, 90, 110, 0.18), rgba(255, 90, 110, 0.06)); box-shadow: inset 0 0 0 1px rgba(255, 138, 154, 0.5); }
+.jv-btn.sm { height: 30px; padding: 0 13px; font-size: 11.5px; }
+
+.jv-icon-btn {
+  display: grid; place-items: center;
+  width: 32px; height: 32px;
+  color: var(--jv-mist);
+  background: rgba(var(--accent-rgb), 0.06);
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.35);
+  clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
+  transition: background .18s, color .18s, box-shadow .18s;
+}
+.jv-icon-btn:hover { background: rgba(var(--accent-rgb), 0.2); color: var(--jv-ink); box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.85); }
+
+/* Toggle — a chamfered power switch with a glowing slider and tick marks. */
+.jv-toggle {
+  position: relative; flex-shrink: 0;
+  width: 50px; height: 24px;
+  background:
+    repeating-linear-gradient(90deg, rgba(var(--accent-rgb), 0.18) 0 1px, transparent 1px 5px) center / calc(100% - 14px) 8px no-repeat,
+    rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.3), inset 0 2px 6px rgba(0, 0, 0, 0.6);
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  transition: background .25s ease, box-shadow .25s ease;
+  cursor: pointer;
+}
+.jv-toggle::after {
+  content: '';
+  position: absolute; top: 3px; left: 3px;
+  width: 20px; height: 18px;
+  background: linear-gradient(180deg, #dbe7f5, #8fa1b8);
+  box-shadow: inset 0 1px 0 #fff, 0 1px 3px rgba(0, 0, 0, 0.6);
+  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+  transition: transform .3s cubic-bezier(.3, 1.3, .5, 1), background .25s;
+}
+.jv-toggle[aria-checked="true"] {
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.25) 0 1px, transparent 1px 5px) center / calc(100% - 14px) 8px no-repeat,
+    linear-gradient(90deg, rgba(var(--accent-rgb), 0.35), rgba(var(--accent-rgb), 0.75));
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.9), 0 0 14px rgba(var(--accent-rgb), 0.55);
+}
+.jv-toggle[aria-checked="true"]::after {
+  transform: translateX(24px);
+  background: linear-gradient(180deg, #fff, rgb(var(--accent-rgb)));
+}
+.jv-toggle:disabled { opacity: .35; cursor: not-allowed; }
+
+/* Segmented control */
+.jv-seg {
+  display: inline-flex; padding: 3px; gap: 2px;
+  background: rgba(0, 0, 0, 0.4);
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.25);
+  clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
+}
+.jv-seg button {
+  position: relative;
+  min-width: 44px; height: 28px; padding: 0 12px;
+  font-family: var(--font-hud), system-ui, sans-serif;
+  font-size: 12px; font-weight: 500; letter-spacing: 0.06em;
+  color: var(--jv-faint);
+  transition: color .15s, background .2s;
+}
+.jv-seg button:hover { color: var(--jv-ink); }
+.jv-seg button[aria-pressed="true"] {
+  color: var(--jv-ink);
+  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.35), rgba(var(--accent-rgb), 0.12));
+  text-shadow: 0 0 8px rgba(var(--accent-rgb), 0.8);
+}
+.jv-seg button[aria-pressed="true"]::after {
+  content: '';
+  position: absolute; left: 20%; right: 20%; bottom: 2px; height: 2px;
+  background: rgb(var(--accent-rgb));
+  box-shadow: 0 0 8px rgb(var(--accent-rgb));
+}
+
+/* Inputs */
+.jv-input {
+  width: 100%;
+  height: 40px; padding: 0 14px;
+  font-size: 13.5px; color: var(--jv-ink);
+  background: rgba(0, 0, 0, 0.42);
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.22), inset 0 2px 6px rgba(0, 0, 0, 0.5);
+  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 0 100%);
+  outline: none;
+  caret-color: rgb(var(--accent-rgb));
+  transition: box-shadow .18s;
+}
+textarea.jv-input { height: auto; padding: 10px 14px; line-height: 1.5; resize: vertical; }
+.jv-input::placeholder { color: var(--jv-ghost); }
+.jv-input:focus { box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.85), inset 0 0 18px -6px rgba(var(--accent-rgb), 0.5); }
+
+.jv-range { width: 100%; accent-color: rgb(var(--accent-rgb)); }
+
+/* Selectable tile (visualizer, logo, theme) */
+.jv-tile {
+  position: relative; text-align: left;
+  padding: 12px 14px;
+  background: rgba(var(--accent-rgb), 0.035);
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.14);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  transition: background .18s, box-shadow .18s;
+}
+.jv-tile:hover { background: rgba(var(--accent-rgb), 0.08); box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.35); }
+.jv-tile[aria-pressed="true"] {
+  background:
+    repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 3px),
+    linear-gradient(160deg, rgba(var(--accent-rgb), 0.26), rgba(var(--accent-rgb), 0.06));
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.85), inset 0 0 24px -6px rgba(var(--accent-rgb), 0.6);
+}
+
+/* Sidebar nav */
+.jv-nav-item {
+  position: relative;
+  display: flex; align-items: center; gap: 11px;
+  width: 100%; height: 40px; padding: 0 12px 0 14px;
+  font-size: 13.5px; color: var(--jv-mist);
+  transition: background .15s, color .15s;
+}
+.jv-nav-item:hover { background: rgba(var(--accent-rgb), 0.06); color: var(--jv-ink); }
+.jv-nav-item[aria-selected="true"] {
+  color: var(--jv-ink);
+  background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.24), rgba(var(--accent-rgb), 0.04) 80%, transparent);
+  text-shadow: 0 0 10px rgba(var(--accent-rgb), 0.5);
+}
+.jv-nav-item[aria-selected="true"]::before {
+  content: '';
+  position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px;
+  background: rgb(var(--accent-rgb));
+  box-shadow: 0 0 10px rgb(var(--accent-rgb)), 0 0 2px #fff;
+}
+.jv-nav-item[aria-selected="true"]::after {
+  content: '';
+  position: absolute; right: 10px; top: 50%;
+  width: 6px; height: 6px;
+  border-top: 1.5px solid rgb(var(--accent-rgb));
+  border-right: 1.5px solid rgb(var(--accent-rgb));
+  transform: translateY(-50%) rotate(45deg);
+  filter: drop-shadow(0 0 3px rgb(var(--accent-rgb)));
+}
+.jv-nav-item[aria-selected="true"] svg { color: rgb(var(--accent-rgb)); filter: drop-shadow(0 0 4px rgba(var(--accent-rgb), 0.8)); }
+
+.jv-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 22px; padding: 0 9px;
+  font-family: var(--font-hud), system-ui, sans-serif;
+  font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--jv-mist);
+  background: rgba(var(--accent-rgb), 0.08);
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.3);
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+}
+.jv-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; box-shadow: 0 0 8px currentColor; }
+.jv-dot.live { animation: jv-pulse 2.2s ease-in-out infinite; }
+@keyframes jv-pulse { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+
+/* Meter bar with a segmented, tick-marked fill. */
+.jv-meter {
+  position: relative; height: 8px;
+  background: rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.2);
+  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+}
+.jv-meter > span {
+  position: absolute; inset: 0 auto 0 0;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 5px, rgba(0, 0, 0, 0.55) 5px 7px),
+    linear-gradient(90deg, rgba(var(--accent-rgb), 0.55), rgb(var(--accent-rgb)));
+  box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.7);
+}
+
+/* Spinning reactor emblem (see HudEmblem). */
+.jv-spin    { animation: jv-spin 14s linear infinite; transform-origin: 50% 50%; transform-box: fill-box; }
+.jv-spin-r  { animation: jv-spin 9s linear infinite reverse; transform-origin: 50% 50%; transform-box: fill-box; }
+@keyframes jv-spin { to { transform: rotate(360deg); } }
+
+/* One scan line that sweeps down a panel as it opens. */
+.jv-scan-once {
+  position: absolute; left: 0; right: 0; top: 0; height: 2px;
+  pointer-events: none; z-index: 5;
+  background: linear-gradient(90deg, transparent, rgb(var(--accent-rgb)) 20%, #fff 50%, rgb(var(--accent-rgb)) 80%, transparent);
+  box-shadow: 0 0 18px 4px rgba(var(--accent-rgb), 0.6);
+  animation: jv-scan 0.9s cubic-bezier(.5, 0, .3, 1) 0.15s both;
+}
+@keyframes jv-scan {
+  0% { top: 0; opacity: 0; }
+  10% { opacity: 1; }
+  90% { opacity: 1; }
+  100% { top: 100%; opacity: 0; }
+}
+
+/* Radar sweep for the Skills hero. */
+.jv-radar-sweep {
+  background: conic-gradient(from 0deg, rgba(var(--accent-rgb), 0.45), transparent 22%);
+  border-radius: 999px;
+  animation: jv-spin 4s linear infinite;
+}
+
+.jv-scroll { scrollbar-width: thin; scrollbar-color: rgba(var(--accent-rgb), 0.3) transparent; }
+.jv-scroll::-webkit-scrollbar { width: 8px; }
+.jv-scroll::-webkit-scrollbar-thumb { background: rgba(var(--accent-rgb), 0.25); border: 2px solid transparent; background-clip: padding-box; }
+
+/* Clipped shapes would cut an outside outline off, so focus is drawn inside. */
+.jv-btn:focus-visible, .jv-icon-btn:focus-visible, .jv-toggle:focus-visible, .jv-seg button:focus-visible,
+.jv-tile:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px rgb(var(--accent-rgb)), 0 0 18px var(--jv-glow);
+}
+.jv-nav-item:focus-visible { outline: 2px solid rgba(var(--accent-rgb), 0.9); outline-offset: -2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .jv-toggle::after, .jv-btn, .jv-tile { transition: none; }
+  .jv-btn:hover::after { display: none; }
+  .jv-spin, .jv-spin-r, .jv-radar-sweep, .jv-dot.live, .jv-scan-once { animation: none; }
+  .jv-scan-once { display: none; }
+}
+
+} /* @layer components */
+
+/* ─── Home screen HUD ──────────────────────────────────────────────────────
+   Status control under the core, tool tags beside it, and the frame around
+   the home screen. Also in the components layer so utilities still win. */
+@layer components {
+
+/* Status control: tap to wake, tap to end. */
+.jv-status {
+  position: relative;
+  display: inline-flex; align-items: center; gap: 12px;
+  height: 40px; padding: 0 22px 0 18px;
+  font-family: var(--font-hud), system-ui, sans-serif;
+  font-size: 15px; font-weight: 600; letter-spacing: 0.32em; text-transform: uppercase;
+  color: var(--jv-ink);
+  --tone: 148, 163, 184;
+  background: linear-gradient(180deg, rgba(var(--tone), 0.16), rgba(var(--tone), 0.04));
+  box-shadow: inset 0 0 0 1px rgba(var(--tone), 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  transition: background .18s, box-shadow .18s, transform .1s;
+  cursor: pointer;
+}
+.jv-status[data-state="active"]    { --tone: var(--accent-rgb); text-shadow: 0 0 14px rgba(var(--accent-rgb), 0.7); }
+.jv-status[data-state="listening"] { --tone: 255, 201, 92; }
+.jv-status[data-state="error"]     { --tone: 255, 110, 130; }
+.jv-status:hover { background: linear-gradient(180deg, rgba(var(--tone), 0.3), rgba(var(--tone), 0.08)); box-shadow: inset 0 0 0 1px rgba(var(--tone), 0.9), 0 0 22px -4px rgba(var(--tone), 0.7); }
+.jv-status:active { transform: scale(0.97); }
+.jv-status:disabled { opacity: .4; cursor: not-allowed; }
+.jv-status:focus-visible { outline: none; box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px rgb(var(--tone)); }
+.jv-status-pip {
+  width: 8px; height: 8px; flex-shrink: 0;
+  background: rgb(var(--tone));
+  box-shadow: 0 0 10px rgb(var(--tone));
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+.jv-status[data-state="active"] .jv-status-pip,
+.jv-status[data-state="listening"] .jv-status-pip { animation: jv-pulse 1.4s ease-in-out infinite; }
+
+/* The status control says what he is doing during a call (A114). */
+.jv-status[data-phase="thinking"] .jv-status-pip { animation: jv-pulse .7s ease-in-out infinite; }
+.jv-status[data-phase="speaking"] .jv-status-pip { animation: none; transform: scale(1.35); }
+.jv-status[data-phase="speaking"] { box-shadow: inset 0 0 0 1px rgba(var(--tone), 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 26px -6px rgba(var(--tone), 0.75); }
+
+/* A glass ring round the core: still while listening, a sheen circling while
+   thinking, breathing outward while speaking. Light on glass, not a neon line. */
+.jv-core-phase {
+  position: absolute; inset: 3%; border-radius: 50%;
+  pointer-events: none; z-index: 5;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10), inset 0 0 26px -10px rgba(var(--accent-rgb), 0.35);
+  transition: box-shadow .35s ease, opacity .35s ease;
+}
+.jv-core-phase::before {
+  content: ''; position: absolute; inset: 0; border-radius: 50%;
+  padding: 3px; opacity: 0;
+  background: conic-gradient(from 0deg, transparent 0 62%, rgba(var(--accent-rgb), 0.55) 82%, rgba(255, 255, 255, 0.95) 94%, transparent 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  transition: opacity .35s ease;
+}
+.jv-core-phase[data-phase="thinking"]::before { opacity: 1; animation: jv-core-think 1.5s linear infinite; }
+.jv-core-phase[data-phase="speaking"] {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28), inset 0 0 44px -10px rgba(var(--accent-rgb), 0.7), 0 0 38px -12px rgba(var(--accent-rgb), 0.65);
+  animation: jv-core-speak 1.8s ease-in-out infinite;
+}
+.jv-core-phase[data-muted] { opacity: .35; }
+@keyframes jv-core-think { to { transform: rotate(360deg) } }
+@keyframes jv-core-speak { 0%, 100% { transform: scale(1) } 50% { transform: scale(1.025) } }
+
+/* Shown while the microphone is off and the call is still on. */
+.jv-muted-badge {
+  display: inline-flex; align-items: center; gap: 10px;
+  height: 30px; padding: 0 14px; border-radius: 999px;
+  font-family: var(--font-hud), system-ui, sans-serif;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase;
+  color: rgb(255, 214, 150);
+  background: linear-gradient(180deg, rgba(255, 201, 92, 0.18), rgba(255, 201, 92, 0.05));
+  box-shadow: inset 0 0 0 1px rgba(255, 201, 92, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  cursor: pointer; transition: background .18s, box-shadow .18s, transform .1s;
+}
+.jv-muted-badge:hover { background: linear-gradient(180deg, rgba(255, 201, 92, 0.3), rgba(255, 201, 92, 0.1)); box-shadow: inset 0 0 0 1px rgba(255, 201, 92, 0.85), 0 0 18px -4px rgba(255, 201, 92, 0.6); }
+.jv-muted-badge:active { transform: scale(0.97); }
+.jv-muted-badge:focus-visible { outline: none; box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px rgb(255, 201, 92); }
+/* A microphone-off mark: a dot with a stroke through it. */
+.jv-muted-badge-mark {
+  position: relative; width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0;
+  background: rgb(255, 201, 92); box-shadow: 0 0 8px rgba(255, 201, 92, 0.8);
+}
+.jv-muted-badge-mark::after {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 16px; height: 2px;
+  background: rgb(255, 232, 196); transform: translate(-50%, -50%) rotate(-45deg);
+}
+
+/* Dashes running along the link from a tool tag into the core. */
+.jv-tool-link {
+  height: 1px; flex-shrink: 0;
+  background: repeating-linear-gradient(90deg, rgb(var(--accent-rgb)) 0 4px, transparent 4px 9px);
+  background-size: 18px 1px;
+  opacity: .8;
+  animation: jv-link-left .45s linear infinite;
+}
+.jv-tool-link[data-dir="in-right"] { animation-name: jv-link-right; }
+.jv-tool-link[data-state="ok"], .jv-tool-link[data-state="failed"] { animation: none; opacity: .35; }
+@keyframes jv-link-left  { to { background-position: -18px 0; } }
+@keyframes jv-link-right { to { background-position: 18px 0; } }
+
+/* Brackets in the corners of the home screen. */
+.jv-corner {
+  position: absolute; width: 26px; height: 26px;
+  border: 0 solid rgba(var(--accent-rgb), 0.75);
+  filter: drop-shadow(0 0 4px rgba(var(--accent-rgb), 0.7));
+}
+.jv-corner[data-corner="tl"] { top: 40px; left: 10px; border-top-width: 1.5px; border-left-width: 1.5px; }
+.jv-corner[data-corner="tr"] { top: 40px; right: 10px; border-top-width: 1.5px; border-right-width: 1.5px; }
+.jv-corner[data-corner="bl"] { bottom: 10px; left: 10px; border-bottom-width: 1.5px; border-left-width: 1.5px; }
+.jv-corner[data-corner="br"] { bottom: 10px; right: 10px; border-bottom-width: 1.5px; border-right-width: 1.5px; }
+
+/* Tick rulers down the sides, strongest at mid-height. */
+.jv-ruler {
+  position: absolute; top: 18%; bottom: 18%; width: 7px;
+  background:
+    repeating-linear-gradient(180deg, rgba(var(--accent-rgb), 0.55) 0 1px, transparent 1px 12px) 0 0 / 4px 100% no-repeat,
+    repeating-linear-gradient(180deg, rgba(var(--accent-rgb), 0.8) 0 1px, transparent 1px 60px) 0 0 / 7px 100% no-repeat;
+  -webkit-mask: linear-gradient(180deg, transparent, #000 35%, #000 65%, transparent);
+  mask: linear-gradient(180deg, transparent, #000 35%, #000 65%, transparent);
+  opacity: .55;
+}
+.jv-ruler[data-side="left"]  { left: 10px; }
+.jv-ruler[data-side="right"] { right: 10px; transform: scaleX(-1); }
+
+@media (prefers-reduced-motion: reduce) {
+  .jv-tool-link, .jv-status-pip, .jv-core-phase, .jv-core-phase::before { animation: none !important; }
+}
+
+} /* @layer components */
+
+/* ─── Map page ───────────────────────────────────────────────────────────────
+   Not in a layer: these have to beat MapLibre's own stylesheet, which is
+   unlayered and loads later. */
+
+.jv-map { background: #02060b; }
+.jv-map .maplibregl-canvas { outline: none; }
+
+/* Attribution: required by OpenFreeMap / OpenStreetMap, kept small and dark. */
+.jv-map .maplibregl-ctrl.maplibregl-ctrl-attrib,
+.jv-map .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
+  background-color: rgba(2, 6, 11, 0.78);
+  color: var(--jv-faint);
+  font-size: 10.5px;
+}
+/* Keep the credit clear of the settings button in the bottom-left corner. */
+.jv-map .maplibregl-ctrl-bottom-left { left: 64px; }
+.jv-map .maplibregl-ctrl-attrib a { color: var(--jv-mist); }
+.jv-map .maplibregl-ctrl-attrib-button { filter: invert(1) hue-rotate(180deg); opacity: .6; }
+
+/* Centre crosshair */
+.jv-map-crosshair {
+  position: absolute; left: 50%; top: 50%;
+  width: 34px; height: 34px; margin: -17px 0 0 -17px;
+  pointer-events: none; z-index: 2; opacity: .55;
+  background:
+    linear-gradient(rgb(var(--accent-rgb)), rgb(var(--accent-rgb))) center top / 1px 9px no-repeat,
+    linear-gradient(rgb(var(--accent-rgb)), rgb(var(--accent-rgb))) center bottom / 1px 9px no-repeat,
+    linear-gradient(rgb(var(--accent-rgb)), rgb(var(--accent-rgb))) left center / 9px 1px no-repeat,
+    linear-gradient(rgb(var(--accent-rgb)), rgb(var(--accent-rgb))) right center / 9px 1px no-repeat;
+}
+
+/* Markers: a targeting reticle with a label */
+.jv-map-pin {
+  position: relative; width: 30px; height: 30px; cursor: pointer;
+  background: none; border: 0; padding: 0;
+  --pin: var(--accent-rgb);
+}
+.jv-map-pin[data-kind="user"]  { --pin: 255, 255, 255; }
+.jv-map-pin[data-kind="start"] { --pin: 94, 242, 192; }
+.jv-map-pin[data-kind="end"]   { --pin: 255, 201, 92; }
+.jv-map-pin-ring {
+  position: absolute; inset: 0;
+  border: 1.5px dashed rgba(var(--pin), 0.9);
+  border-radius: 999px;
+  animation: jv-spin 6s linear infinite;
+  filter: drop-shadow(0 0 4px rgba(var(--pin), 0.8));
+}
+.jv-map-pin-core {
+  position: absolute; left: 50%; top: 50%;
+  width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px;
+  background: rgb(var(--pin));
+  box-shadow: 0 0 12px rgb(var(--pin));
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+.jv-map-pin::after {
+  content: ''; position: absolute; inset: -6px; border-radius: 999px;
+  border: 1px solid rgba(var(--pin), 0.6);
+  animation: jv-pin-ping 1.8s ease-out infinite;
+}
+@keyframes jv-pin-ping { from { transform: scale(0.6); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+.jv-map-pin-tag {
+  position: absolute; left: 34px; top: 50%; transform: translateY(-50%);
+  white-space: nowrap;
+  padding: 3px 8px;
+  font-family: var(--font-hud), system-ui, sans-serif;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--jv-ink);
+  background: rgba(2, 8, 14, 0.82);
+  box-shadow: inset 0 0 0 1px rgba(var(--pin), 0.5);
+  clip-path: polygon(6px 0, 100% 0, 100% 100%, 0 100%, 0 6px);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jv-map-pin-ring, .jv-map-pin::after { animation: none; }
+}
+
+/* Jarvis is a touch-first HUD, not a document: dragging or swiping anywhere
+   should never highlight text or pick up an image. The rule sits on the page
+   itself, because a selection that starts on the background and sweeps across
+   widgets is still a selection even when the widgets opt out.
+   It lives in the base layer so Tailwind's select-text utility (the terminal
+   uses it) and the field rules below still win. */
+@layer base {
+  html,
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  img,
+  svg,
+  a {
+    -webkit-user-drag: none;
+  }
+  input,
+  textarea,
+  select,
+  [contenteditable]:not([contenteditable="false"]) {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+}
+
+/* ─── Bold visuals (Settings → Appearance) ───────────────────────────────────
+   The window itself is scaled up by the app; these make the hair-thin
+   decorations thicker and brighter so they still read from across a room. */
+html[data-visual="bold"] {
+  --grid-alpha: 0.13;
+  --grid-line: 2px;
+}
+html[data-visual="bold"] .jv-corner {
+  width: 36px; height: 36px;
+  border-color: rgba(var(--accent-rgb), 1);
+  filter: drop-shadow(0 0 8px rgba(var(--accent-rgb), 0.9));
+}
+html[data-visual="bold"] .jv-corner[data-corner="tl"] { border-top-width: 3px; border-left-width: 3px; }
+html[data-visual="bold"] .jv-corner[data-corner="tr"] { border-top-width: 3px; border-right-width: 3px; }
+html[data-visual="bold"] .jv-corner[data-corner="bl"] { border-bottom-width: 3px; border-left-width: 3px; }
+html[data-visual="bold"] .jv-corner[data-corner="br"] { border-bottom-width: 3px; border-right-width: 3px; }
+html[data-visual="bold"] .jv-ruler {
+  width: 14px;
+  background:
+    repeating-linear-gradient(180deg, rgba(var(--accent-rgb), 0.8) 0 2px, transparent 2px 12px) 0 0 / 8px 100% no-repeat,
+    repeating-linear-gradient(180deg, rgba(var(--accent-rgb), 1) 0 3px, transparent 3px 60px) 0 0 / 14px 100% no-repeat;
+  opacity: .95;
+  filter: drop-shadow(0 0 4px rgba(var(--accent-rgb), 0.7));
+}
+html[data-visual="bold"] .jv-rail-line { height: 2px; filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.8)); }
+html[data-visual="bold"] .hud-edge,
+html[data-visual="bold"] .jv-tool-link,
+html[data-visual="bold"] .jv-status-pip { filter: brightness(1.45) saturate(1.15); }
+html[data-visual="bold"] .hud-label,
+html[data-visual="bold"] .jv-readout { font-weight: 600; }
+/* Rear projection (Settings): mirror the whole interface left to right so it
+   reads correctly from the far side of a rear-projection screen. The body is
+   pinned to the window so fixed layers keep their places inside the flip. */
+html.rear-projection body {
+  transform: scaleX(-1);
+  transform-origin: 50% 50%;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
