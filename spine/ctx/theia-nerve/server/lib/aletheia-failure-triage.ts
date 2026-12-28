@@ -139,7 +139,7 @@ const DENIAL_RULES: ReadonlyArray<{
   },
   {
     category: 'scope_denied',
-    pattern: /\b(?:outside allowed|path jail|writer lease|scope violation|read-only|ALETHEIORAMA user notes|disallowed path)\b/i,
+    pattern: /\b(?:outside allowed|path jail|writer lease|scope violation|read-only|THEIA-Vault user notes|disallowed path)\b/i,
     unblock: 'Adjust task scope or acquire the required workspace lease before retrying.',
   },
   {

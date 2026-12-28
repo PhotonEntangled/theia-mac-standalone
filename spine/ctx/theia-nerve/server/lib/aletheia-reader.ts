@@ -5,7 +5,7 @@
  *  - Zod 4 schemas for the 5 structured reader directives & 4 generative widget cards
  *  - Local document storage for uploaded PDF / Markdown papers (/srv/aletheia/data/reader-docs)
  *  - SSRF-guarded URL validation + @mozilla/readability + linkedom + DOMPurify extraction
- *  - Read-only path-jailed reader for ALETHEIORAMA Obsidian Markdown notes
+ *  - Read-only path-jailed reader for THEIA-Vault Obsidian Markdown notes
  */
 
 import crypto from 'node:crypto';
@@ -997,7 +997,7 @@ export async function fetchReadableArticle(
   throw new Error(`Too many redirects (>${MAX_ARTICLE_REDIRECTS})`);
 }
 
-// ── Read-Only Path-Jailed Vault Reader (ALETHEIORAMA) ────────────────
+// ── Read-Only Path-Jailed Vault Reader (THEIA-Vault) ────────────────
 
 export interface ReaderVaultNote {
   title: string;
@@ -1105,7 +1105,7 @@ export async function searchReaderVault(query: string, limit: number, vaultDir =
   // can still use the same path-safe title lookup without relying on QMD.
   if (vaultDir === ALETHEIA_VAULT_DIR) {
     for (const hit of await searchVaultWithQmd(query, limit)) {
-      const relative = hit.file.replace(/^qmd:\/\/aletheiorama\//, '');
+      const relative = hit.file.replace(/^qmd:\/\/THEIA-Vault\//, '');
       await add(relative, hit.title, hit.snippet);
       if (matches.length >= limit) break;
     }

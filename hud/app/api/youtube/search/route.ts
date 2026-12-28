@@ -1,10 +1,16 @@
 import { NextResponse } from 'next/server';
 import type { YouTubeVideo } from '@/app/lib/youtube';
+import {
+  formatViewCount,
+  getYouTubeAuthStatus,
+  indexIngestedYouTubeVideos,
+  parseIsoDuration,
+  youtubeApiGet,
+} from '@/app/lib/server/youtubeAuth';
 
 /**
- * YouTube search without an API key: fetches the public results page and reads
- * the `ytInitialData` blob it embeds. Customers never have to create a Google
- * Cloud project, at the cost of depending on a page format YouTube can change.
+ * YouTube search: uses YouTube Data API v3 when OAuth or YOUTUBE_API_KEY is configured,
+ * falling back cleanly to the public `ytInitialData` results parser when unconfigured.
  */
 
 const RESULTS_URL = 'https://www.youtube.com/results';
@@ -66,6 +72,77 @@ export async function GET(request: Request) {
   const q = (new URL(request.url).searchParams.get('q') ?? '').trim();
   if (!q) return NextResponse.json({ error: 'Missing query' }, { status: 400 });
 
+  const ingestedMap = indexIngestedYouTubeVideos();
+  const auth = getYouTubeAuthStatus();
+
+  if (auth.connected || auth.hasApiKey) {
+    try {
+      const searchRes = await youtubeApiGet<{
+        items?: Array<{
+          id?: { videoId?: string };
+          snippet?: {
+            title?: string;
+            channelTitle?: string;
+            publishedAt?: string;
+            description?: string;
+            liveBroadcastContent?: string;
+          };
+        }>;
+      }>('search', {
+        part: 'snippet',
+        type: 'video',
+        maxResults: 16,
+        q,
+      });
+
+      const items = (searchRes.items ?? []).filter((it) => it.id?.videoId);
+      const ids = items.map((it) => it.id!.videoId!);
+      const details = new Map<string, { duration?: string; views?: string; live?: boolean }>();
+      if (ids.length > 0) {
+        const vidRes = await youtubeApiGet<{
+          items?: Array<{
+            id: string;
+            contentDetails?: { duration?: string };
+            statistics?: { viewCount?: string };
+            snippet?: { liveBroadcastContent?: string };
+          }>;
+        }>('videos', {
+          part: 'contentDetails,statistics,snippet',
+          id: ids.join(','),
+        });
+        for (const v of vidRes.items ?? []) {
+          details.set(v.id, {
+            duration: v.contentDetails?.duration,
+            views: v.statistics?.viewCount,
+            live: v.snippet?.liveBroadcastContent === 'live',
+          });
+        }
+      }
+
+      const videos: YouTubeVideo[] = items.map((it) => {
+        const id = it.id!.videoId!;
+        const d = details.get(id);
+        const vaultFile = ingestedMap.get(id);
+        return {
+          id,
+          title: it.snippet?.title || 'Untitled Video',
+          channel: it.snippet?.channelTitle || '',
+          duration: parseIsoDuration(d?.duration),
+          views: formatViewCount(d?.views),
+          published: it.snippet?.publishedAt ? it.snippet.publishedAt.slice(0, 10) : null,
+          live: Boolean(d?.live || it.snippet?.liveBroadcastContent === 'live'),
+          description: it.snippet?.description?.slice(0, 260) || undefined,
+          ingested: Boolean(vaultFile),
+          ...(vaultFile ? { vaultFile } : {}),
+        };
+      });
+
+      return NextResponse.json({ videos, source: 'api' });
+    } catch {
+      // Fall back to public HTML parser if API quota or token fails
+    }
+  }
+
   try {
     const res = await fetch(`${RESULTS_URL}?search_query=${encodeURIComponent(q)}&sp=${VIDEOS_ONLY}`, {
       headers: {
@@ -91,9 +168,13 @@ export async function GET(request: Request) {
     const seen = new Set<string>();
     const videos = renderers
       .map(toVideo)
-      .filter((v): v is YouTubeVideo => !!v && !seen.has(v.id) && !!seen.add(v.id));
+      .filter((v): v is YouTubeVideo => !!v && !seen.has(v.id) && !!seen.add(v.id))
+      .map((v) => {
+        const vaultFile = ingestedMap.get(v.id);
+        return vaultFile ? { ...v, ingested: true, vaultFile } : v;
+      });
 
-    return NextResponse.json({ videos });
+    return NextResponse.json({ videos, source: 'fallback' });
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }

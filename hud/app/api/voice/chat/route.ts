@@ -4,6 +4,7 @@ import { MODELS } from '../../../lib/server/models';
 import { packOf, packTools, type PackedTool } from '../../../lib/server/toolPacks';
 import { buildTheiaSystemPrompt } from '../../../lib/theiaBranding';
 import { toChatUsage } from '../../../lib/voiceUsage';
+import { messagesHaveImage } from '../../../lib/multimodalFormat';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -37,8 +38,8 @@ export const dynamic = 'force-dynamic';
  */
 
 const MAX_BODY_BYTES = 3_800_000;   // the bridge and the account server both stop at 4 MB
-const MAX_OUTPUT_TOKENS = 1500;
-const MAX_TEXT_OUTPUT_TOKENS = 6000;
+const MAX_OUTPUT_TOKENS = 8192;
+const MAX_TEXT_OUTPUT_TOKENS = 16384;
 
 type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 interface ChatToolCall { id: string; type?: string; function: { name: string; arguments: string } }
@@ -497,20 +498,32 @@ export async function POST(request: NextRequest) {
   // In local owner mode, route directly to Aletheia's OpenAI-compatible BYOK
   // /chat/completions proxy (DeepSeek/GLM/MiMo), skipping OpenAI's /responses API.
   if (process.env.JARVIS_LOCAL_OWNER_MODE === 'true') {
+    const useFallback = body.speed === 'fallback';
+    const forceDeep = body.speed === 'reasoning';
     const hasSystem = messages.some((m) => m.role === 'system' || m.role === 'developer');
     const ownerMessages: ChatMessage[] = hasSystem
       ? messages
       : [{ role: 'system', content: buildTheiaSystemPrompt(typed ? 'text' : 'voice') }, ...messages];
+    const hasImages = messagesHaveImage(ownerMessages);
+    const ownerSpec = useFallback
+      ? { id: MODELS.deep.fallback, effort: 'low' as const }
+      : hasImages
+        ? MODELS.vision
+        : forceDeep
+          ? MODELS.voiceDeep
+          : spec;
+    const omitModelForAuto =
+      !useFallback && !hasImages && !forceDeep && (autoTier || (typed && (!body.speed || body.speed === 'auto')));
     const activeTools = typed ? tools : filterVoiceModeTools(tools, messages);
-    const reasoning = !autoTier
-      ? spec.effort === 'none' && !/glm-5\.3-flash/i.test(spec.id)
+    const reasoning = !omitModelForAuto
+      ? ownerSpec.effort === 'none' && !/glm-5\.3-flash/i.test(ownerSpec.id)
         ? { effort: 'none', exclude: true }
-        : spec.effort !== 'none'
-          ? { effort: spec.effort }
+        : ownerSpec.effort !== 'none'
+          ? { effort: ownerSpec.effort }
           : undefined
       : undefined;
     const direct = JSON.stringify({
-      ...(autoTier ? {} : { model: spec.id }),
+      ...(omitModelForAuto ? {} : { model: ownerSpec.id }),
       messages: ownerMessages,
       ...(activeTools.length > 0 ? { tools: activeTools, tool_choice: 'auto' } : {}),
       ...(reasoning ? { reasoning } : {}),
@@ -531,7 +544,16 @@ export async function POST(request: NextRequest) {
       const detail = await errorDetail(directUpstream);
       return NextResponse.json({ error: detail.message, ...detail.extra }, { status: directUpstream.status || 502 });
     }
-    return new Response(directUpstream.body, { status: 200, headers: streamHeaders });
+    const headers: Record<string, string> = { ...streamHeaders };
+    const upstreamModel = directUpstream.headers.get('X-Aletheia-Model');
+    const upstreamTier = directUpstream.headers.get('X-Aletheia-Tier');
+    const upstreamJevChoice = directUpstream.headers.get('X-Aletheia-Jev-Choice');
+    const upstreamJevConf = directUpstream.headers.get('X-Aletheia-Jev-Confidence');
+    if (upstreamModel) headers['X-Aletheia-Model'] = upstreamModel;
+    if (upstreamTier) headers['X-Aletheia-Tier'] = upstreamTier;
+    if (upstreamJevChoice) headers['X-Aletheia-Jev-Choice'] = upstreamJevChoice;
+    if (upstreamJevConf) headers['X-Aletheia-Jev-Confidence'] = upstreamJevConf;
+    return new Response(directUpstream.body, { status: 200, headers });
   }
 
   // Instructions and tools first and in a stable order, so they are served from cache.

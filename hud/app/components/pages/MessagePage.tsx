@@ -10,16 +10,18 @@
  */
 
 import { AnimatePresence, motion } from 'framer-motion';
+import { Group, Panel, Separator } from 'react-resizable-panels';
 import { useAssistant } from '../../lib/useAssistant';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { PageHeader } from '../PageHeader';
 import { Composer, Thread, useMessages } from '../message/Thread';
 import { sfx } from '../../lib/sfx';
 import { subscribeAgentActivity } from '../../lib/agentActivity';
 import { ServerThreadView, type ServerThreadSummary } from './ServerThreadView';
+import { WorkbenchProvider, useWorkbench } from '../workbench/WorkbenchContext';
+import { WorkbenchRightPane } from '../workbench/WorkbenchRightPane';
 import {
   conversationList, createConversation, deleteConversation, getConversation, isBusy, isListLoaded,
-  loadConversation, loadList, OPEN_CONVERSATION_EVENT, OPEN_KEY, pinConversation, renameConversation, send, stop,
+  loadConversation, loadList, OPEN_CONVERSATION_EVENT, OPEN_KEY, pinConversation, renameConversation, rollbackConversation, send, stop,
   type ConversationSummary,
 } from '../../lib/message/store';
 
@@ -125,7 +127,29 @@ function ListRow({ s, active, working, onOpen }: { s: ConversationSummary; activ
 }
 
 export function MessagePage({ onNavigateHome }: { onNavigateHome: () => void }) {
+  return (
+    <WorkbenchProvider>
+      <MessageWorkbench onNavigateHome={onNavigateHome} />
+    </WorkbenchProvider>
+  );
+}
+
+function relativeAgeShort(updatedAt?: string): string {
+  if (!updatedAt) return '';
+  const ts = Date.parse(updatedAt);
+  if (!Number.isFinite(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return `${diffSec}s`;
+  const m = Math.floor(diffSec / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h`;
+  return `${Math.floor(h / 24)}d`;
+}
+
+function MessageWorkbench({ onNavigateHome }: { onNavigateHome: () => void }) {
   const assistant = useAssistant();
+  const { rightPaneOpen, setRightPaneOpen, openTab, setOnOpenSubagentThread } = useWorkbench();
   useMessages();
   const [openId, setOpenId] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
@@ -133,6 +157,7 @@ export function MessagePage({ onNavigateHome }: { onNavigateHome: () => void }) 
   const [serverThreads, setServerThreads] = useState<ServerThreadSummary[]>([]);
   const [subagents, setSubagents] = useState<Array<{ sessionKey: string; label: string; status: string; messageCount: number }>>([]);
   const [activeServerThread, setActiveServerThread] = useState<ServerThreadSummary | null>(null);
+  const [restoreDraft, setRestoreDraft] = useState<{ seq: number; text: string } | null>(null);
   const restored = useRef(false);
   // "Today" and "Yesterday" are worked out from when the page opened.
   const [now] = useState(() => Date.now());
@@ -167,6 +192,28 @@ export function MessagePage({ onNavigateHome }: { onNavigateHome: () => void }) 
     });
     return () => { active = false; unsub(); };
   }, []);
+
+  useEffect(() => {
+    setOnOpenSubagentThread((subKey: string) => {
+      const found = subagents.find((s) => s.sessionKey === subKey);
+      setActiveServerThread({
+        id: subKey,
+        title: found?.label || subKey,
+        sessionKey: subKey,
+        isSubagent: true,
+        status: found?.status,
+      });
+    });
+    return () => setOnOpenSubagentThread(undefined);
+  }, [setOnOpenSubagentThread, subagents]);
+
+  // Default to Main server thread on initial mount if none selected
+  useEffect(() => {
+    if (!activeServerThread && !openId && serverThreads.length > 0) {
+      const main = serverThreads.find((t) => (t.sessionKey || 'agent:main:main') === 'agent:main:main') || serverThreads[0];
+      if (main) setActiveServerThread(main);
+    }
+  }, [activeServerThread, openId, serverThreads]);
 
   // Come back to the conversation that was open last.
   useEffect(() => {
@@ -222,87 +269,120 @@ export function MessagePage({ onNavigateHome }: { onNavigateHome: () => void }) 
     setOpenId(null);
   };
 
-  const sendText = (text: string) => {
+  const sendText = (text: string, payload?: import('../../lib/multimodalFormat').ComposerSendPayload) => {
     let c = conversation;
     if (!c) {
       c = createConversation();
       setOpenId(c.id);
     }
-    send(c.id, text);
+    send(c.id, text, payload);
   };
 
   const empty = !conversation || conversation.items.length === 0;
-  // Room on the right for the core, which sits in the corner on every page:
-  // only needed once the window is too narrow for the column to clear it.
-  const gutter = `clamp(24px, calc((1200px - (100vw - ${railOpen ? 292 : 0}px)) * 1000), 196px)`;
+  const runningServerThreads = serverThreads.filter((t) => t.status === 'running');
+  const idleServerThreads = serverThreads.filter((t) => t.status !== 'running');
 
   return (
     <motion.div
-      className="jv-page fixed inset-0 z-[50] flex flex-col"
-      initial={{ opacity: 0, scale: 1.02, filter: 'blur(14px)' }}
-      animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
-      exit={{ opacity: 0, scale: 0.98, filter: 'blur(14px)' }}
-      transition={{ duration: 0.45, ease: [0.4, 0, 0.2, 1] }}
+      className="fixed inset-0 z-[50] flex flex-col bg-[#080b10] text-neutral-100"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.22 }}
     >
-      <PageHeader
-        title="Message"
-        subtitle={conversation && conversation.items.length ? conversation.title : `Type to ${assistant.name} instead of talking`}
-        onNavigateHome={onNavigateHome}
-        right={
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className="jv-btn sm"
-              onClick={() => {
-                sfx('select', 0.4);
-                window.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { page: 'cockpit' } }));
-              }}
-            >
-              Cockpit
-            </button>
-            <button type="button" className="jv-btn sm" onClick={() => { sfx('click', 0.4); setRailOpen((v) => !v); }} aria-pressed={railOpen}>
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden><path d="M4 6h16M4 12h10M4 18h16" /></svg>
-              Conversations
-            </button>
-          </div>
-        }
-      />
+      {/* Slim Antigravity-Style Top Workbench Bar (h-10) */}
+      <header className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0b0e14] px-3">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => { sfx('click', 0.35); onNavigateHome(); }}
+            className="cursor-pointer rounded px-2 py-1 text-[12px] text-neutral-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+            title="Home"
+          >
+            ‹ Home
+          </button>
+          <button
+            type="button"
+            onClick={() => { sfx('click', 0.35); setRailOpen((v) => !v); }}
+            aria-pressed={railOpen}
+            title="Toggle conversation rail"
+            className="cursor-pointer rounded px-2 py-1 text-[12px] text-neutral-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+          >
+            ☰
+          </button>
+          <span className="ml-1 text-[12.5px] font-medium text-neutral-200">
+            THEIA Workbench
+          </span>
+        </div>
 
-      <div className="flex min-h-0 flex-1">
-        {/* ── Conversations ─────────────────────────────────────────── */}
-        <AnimatePresence initial={false}>
-          {railOpen && (
-            <motion.aside
-              key="rail"
-              initial={{ width: 0, opacity: 0 }}
-              animate={{ width: 292, opacity: 1 }}
-              exit={{ width: 0, opacity: 0 }}
-              transition={{ duration: 0.28, ease: [0.4, 0, 0.2, 1] }}
-              className="relative shrink-0 overflow-hidden"
-              style={{ background: 'linear-gradient(180deg, rgba(4,12,24,0.6), rgba(4,12,24,0.3))', boxShadow: 'inset -1px 0 0 rgba(var(--accent-rgb),0.16)' }}
-            >
-              <div className="flex h-full w-[292px] flex-col">
-                <div className="space-y-2.5 px-4 pb-3 pt-4">
-                  <button type="button" className="jv-btn primary w-full" onClick={startNew}>
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
-                    New message
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              sfx('select', 0.35);
+              window.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { page: 'cockpit' } }));
+            }}
+            className="cursor-pointer rounded px-2.5 py-1 text-[11.5px] text-neutral-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+          >
+            Cockpit
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              sfx('click', 0.35);
+              openTab({ kind: 'swarm', title: 'Swarm' });
+            }}
+            className="cursor-pointer rounded px-2.5 py-1 text-[11.5px] text-neutral-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+          >
+            Swarm
+          </button>
+          <button
+            type="button"
+            onClick={() => setRightPaneOpen(!rightPaneOpen)}
+            className={`cursor-pointer rounded px-2.5 py-1 text-[11.5px] transition-colors ${
+              rightPaneOpen
+                ? 'bg-white/[0.08] text-white'
+                : 'text-neutral-400 hover:bg-white/[0.06] hover:text-white'
+            }`}
+          >
+            {rightPaneOpen ? 'Pane On' : 'Open Pane'}
+          </button>
+        </div>
+      </header>
+
+      {/* 3-Pane Resizable Workbench (react-resizable-panels v4) */}
+      <Group orientation="horizontal" className="min-h-0 flex-1">
+        {railOpen && (
+          <>
+            <Panel defaultSize="18%" minSize="13%" maxSize="28%">
+              <aside className="flex h-full flex-col border-r border-white/[0.08] bg-[#0a0d13]">
+                <div className="space-y-2 p-2.5">
+                  <button
+                    type="button"
+                    onClick={startNew}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-left text-[12.5px] font-medium text-neutral-200 transition-colors hover:bg-white/[0.07]"
+                  >
+                    <span>+</span>
+                    <span>New Conversation</span>
                   </button>
                   {list.length > 6 && (
                     <input
-                      className="jv-input" style={{ height: 34, fontSize: 13 }}
-                      placeholder="Search conversations" aria-label="Search conversations"
-                      value={filter} onChange={(e) => setFilter(e.target.value)}
+                      className="w-full rounded-md border border-white/10 bg-black/40 px-2.5 py-1 text-[12px] text-neutral-200 outline-none placeholder:text-neutral-500"
+                      placeholder="Filter threads..."
+                      aria-label="Search conversations"
+                      value={filter}
+                      onChange={(e) => setFilter(e.target.value)}
                     />
                   )}
                 </div>
-                <div className="jv-scroll min-h-0 flex-1 overflow-y-auto pb-24">
-                  {serverThreads.length > 0 && (
-                    <div className="mb-3 border-b border-white/10 pb-2">
-                      <div className="jv-readout flex items-center justify-between px-4 pb-1 pt-2" style={{ fontSize: 9.5 }}>
-                        <span>Mobile / Server Sync ({serverThreads.length})</span>
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+
+                <div className="jv-scroll min-h-0 flex-1 space-y-3 overflow-y-auto px-2 pb-3">
+                  {runningServerThreads.length > 0 && (
+                    <div>
+                      <div className="px-2 pb-1 text-[10.5px] font-medium text-neutral-500">
+                        Running
                       </div>
-                      {serverThreads.slice(0, 8).map((t) => {
+                      {runningServerThreads.map((t) => {
                         const isSelected = activeServerThread?.sessionKey
                           ? activeServerThread.sessionKey === (t.sessionKey || 'agent:main:main')
                           : activeServerThread?.id === t.id;
@@ -310,147 +390,159 @@ export function MessagePage({ onNavigateHome }: { onNavigateHome: () => void }) 
                           <button
                             key={t.id}
                             type="button"
-                            onClick={() => {
-                              sfx('select', 0.4);
-                              setActiveServerThread(t);
-                            }}
-                            className="relative flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-1.5 text-left text-[12.5px] transition hover:bg-white/5 hover:text-white"
-                            style={{
-                              color: isSelected ? 'var(--jv-ink)' : 'rgba(255,255,255,0.75)',
-                              background: isSelected ? 'linear-gradient(90deg, rgba(var(--accent-rgb),0.2), transparent 85%)' : undefined,
-                            }}
+                            onClick={() => { sfx('select', 0.35); setActiveServerThread(t); }}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
+                              isSelected ? 'bg-white/[0.09] text-white' : 'text-neutral-300 hover:bg-white/[0.04]'
+                            }`}
                           >
-                            {isSelected && (
-                              <span
-                                className="absolute bottom-1 left-0 top-1 w-[2px]"
-                                style={{ background: 'rgb(var(--accent-rgb))', boxShadow: '0 0 10px rgb(var(--accent-rgb))' }}
-                              />
-                            )}
-                            <span className="truncate">{t.title || t.id}</span>
-                            <span className="shrink-0 font-mono text-[10px] text-cyan-300/80">Live</span>
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400" />
+                              <span className="truncate">{t.title || t.id}</span>
+                            </span>
+                            <span className="shrink-0 font-mono text-[10px] text-neutral-500">
+                              {relativeAgeShort(t.updatedAt)}
+                            </span>
                           </button>
                         );
                       })}
                     </div>
                   )}
-                  {subagents.length > 0 && (
-                    <div className="mb-3 border-b border-white/10 pb-2">
-                      <div className="jv-readout flex items-center justify-between px-4 pb-1 pt-2" style={{ fontSize: 9.5 }}>
-                        <span>Subagent Threads ({subagents.length})</span>
-                        <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />
+
+                  {idleServerThreads.length > 0 && (
+                    <div>
+                      <div className="px-2 pb-1 text-[10.5px] font-medium text-neutral-500">
+                        Idle
                       </div>
-                      {subagents.slice(0, 10).map((sub) => {
-                        const isSelected = activeServerThread?.sessionKey === sub.sessionKey;
+                      {idleServerThreads.slice(0, 14).map((t) => {
+                        const isSelected = activeServerThread?.sessionKey
+                          ? activeServerThread.sessionKey === (t.sessionKey || 'agent:main:main')
+                          : activeServerThread?.id === t.id;
                         return (
                           <button
-                            key={sub.sessionKey}
+                            key={t.id}
                             type="button"
-                            onClick={() => {
-                              sfx('select', 0.4);
-                              setActiveServerThread({
-                                id: sub.sessionKey,
-                                title: sub.label,
-                                sessionKey: sub.sessionKey,
-                                isSubagent: true,
-                                status: sub.status,
-                              });
-                            }}
-                            className="relative flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-1.5 text-left text-[12px] transition hover:bg-white/5 hover:text-white"
-                            style={{
-                              color: isSelected ? 'var(--jv-ink)' : 'rgba(255,255,255,0.72)',
-                              background: isSelected ? 'linear-gradient(90deg, rgba(var(--accent-rgb),0.2), transparent 85%)' : undefined,
-                            }}
+                            onClick={() => { sfx('select', 0.35); setActiveServerThread(t); }}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
+                              isSelected ? 'bg-white/[0.09] text-white' : 'text-neutral-400 hover:bg-white/[0.04] hover:text-neutral-200'
+                            }`}
                           >
-                            {isSelected && (
-                              <span
-                                className="absolute bottom-1 left-0 top-1 w-[2px]"
-                                style={{ background: 'rgb(var(--accent-rgb))', boxShadow: '0 0 10px rgb(var(--accent-rgb))' }}
-                              />
-                            )}
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <span
-                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                  sub.status === 'running' ? 'animate-pulse bg-cyan-400' : 'bg-emerald-400'
-                                }`}
-                              />
-                              <span className="truncate font-mono text-[11.5px]">{sub.label}</span>
-                            </span>
-                            <span className="shrink-0 font-mono text-[10px] text-cyan-300/75">
-                              {sub.messageCount}m
+                            <span className="truncate">{t.title || t.id}</span>
+                            <span className="shrink-0 font-mono text-[10px] text-neutral-500">
+                              {relativeAgeShort(t.updatedAt)}
                             </span>
                           </button>
                         );
                       })}
                     </div>
                   )}
+
                   {groups.map(([name, rows]) => (
-                    <div key={name} className="mb-3">
-                      <div className="jv-readout px-4 pb-1 pt-2" style={{ fontSize: 9.5 }}>{name}</div>
+                    <div key={name}>
+                      <div className="px-2 pb-1 text-[10.5px] font-medium text-neutral-500">{name}</div>
                       <AnimatePresence initial={false}>
                         {rows.map((s) => (
-                          <ListRow key={s.id} s={s} active={s.id === openId} working={isBusy(s.id)} onOpen={() => openConversation(s.id)} />
+                          <ListRow key={s.id} s={s} active={!activeServerThread && s.id === openId} working={isBusy(s.id)} onOpen={() => openConversation(s.id)} />
                         ))}
                       </AnimatePresence>
                     </div>
                   ))}
-                  {isListLoaded() && list.length === 0 && (
-                    <p className="px-4 pt-3 text-[12.5px] leading-snug" style={{ color: 'var(--jv-faint)' }}>
-                      Conversations you have with {assistant.name} here are kept in this list, each named for what it was about.
-                    </p>
-                  )}
-                  {isListLoaded() && list.length > 0 && groups.length === 0 && (
-                    <p className="px-4 pt-3 text-[12.5px]" style={{ color: 'var(--jv-faint)' }}>Nothing matches “{filter.trim()}”.</p>
-                  )}
                 </div>
-              </div>
-            </motion.aside>
-          )}
-        </AnimatePresence>
 
-        {/* ── The conversation ──────────────────────────────────────── */}
-        <section className="relative flex min-w-0 flex-1 flex-col">
-          {activeServerThread ? (
-            <ServerThreadView thread={activeServerThread} gutter={gutter} />
-          ) : (
-            <>
-              {empty ? (
-                <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-10">
-                  <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, delay: 0.1 }} className="w-full max-w-[640px] text-center">
-                    <h2 className="jv-title text-[26px] font-semibold tracking-[0.04em]" style={{ color: 'var(--jv-ink)', textShadow: '0 0 22px rgba(var(--accent-rgb),0.5)' }}>
-                      What do you need?
-                    </h2>
-                    <p className="mx-auto mt-2 max-w-[460px] text-[14px] leading-relaxed" style={{ color: 'var(--jv-faint)' }}>
-                      Type it. {assistant.name} can do everything here that {assistant.persona.they} does by voice, and you will see each step as {assistant.persona.they} takes it.
-                    </p>
-                    <div className="mt-7 flex flex-wrap justify-center gap-2.5">
-                      {STARTERS.map((s, n) => (
-                        <motion.button
-                          key={s} type="button" className="jv-btn quiet" style={{ height: 'auto', padding: '9px 14px', whiteSpace: 'normal', boxShadow: 'inset 0 0 0 1px rgba(var(--accent-rgb),0.22)' }}
-                          initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 + n * 0.06 }}
-                          onClick={() => sendText(s)}
-                        >
-                          {s}
-                        </motion.button>
-                      ))}
-                    </div>
-                  </motion.div>
+                {/* Clean Rail Footer: Subagents + Settings */}
+                <div className="flex items-center justify-between border-t border-white/[0.08] px-3 py-2 text-[11.5px] text-neutral-400">
+                  <button
+                    type="button"
+                    onClick={() => openTab({ kind: 'subagents', title: 'Subagents' })}
+                    className="cursor-pointer rounded px-2 py-1 hover:bg-white/[0.05] hover:text-white"
+                  >
+                    Subagents ({subagents.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('jarvis:open-settings'))}
+                    className="cursor-pointer rounded px-2 py-1 hover:bg-white/[0.05] hover:text-white"
+                  >
+                    Settings
+                  </button>
                 </div>
-              ) : (
-                <Thread conversation={conversation} busy={busy} gutter={gutter} />
-              )}
+              </aside>
+            </Panel>
+            <Separator className="w-[1px] bg-white/[0.06] transition-colors hover:bg-cyan-400/50" />
+          </>
+        )}
 
-              <div className="shrink-0 pb-5 pl-6" style={{ paddingRight: gutter }}>
-                <div className="mx-auto w-full max-w-[820px]">
-                  <Composer busy={busy} onSend={sendText} onStop={() => { if (openId) stop(openId); }} key={openId ?? 'new'} />
-                  <p className="jv-readout mt-2 text-center" style={{ fontSize: 9, letterSpacing: '0.16em' }}>
-                    Enter to send · Shift + Enter for a new line
-                  </p>
+        {/* Center Chat Pane */}
+        <Panel defaultSize={rightPaneOpen ? '44%' : '82%'} minSize="28%">
+          <section className="relative flex h-full min-w-0 flex-col bg-[#0a0d12]">
+            {activeServerThread ? (
+              <ServerThreadView
+                thread={activeServerThread}
+                onOpenThread={(next) => setActiveServerThread(next)}
+              />
+            ) : (
+              <>
+                {empty ? (
+                  <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-10">
+                    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }} className="w-full max-w-[580px] text-center">
+                      <h2 className="text-[22px] font-semibold text-neutral-100">
+                        What do you need?
+                      </h2>
+                      <p className="mx-auto mt-2 max-w-[440px] text-[13.5px] leading-relaxed text-neutral-400">
+                        Type anything. {assistant.name} streams live thoughts, tools, and files here.
+                      </p>
+                      <div className="mt-6 flex flex-wrap justify-center gap-2">
+                        {STARTERS.map((s) => (
+                          <button
+                            key={s}
+                            type="button"
+                            className="cursor-pointer rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2 text-[12.5px] text-neutral-300 transition-colors hover:bg-white/[0.07] hover:text-white"
+                            onClick={() => sendText(s)}
+                          >
+                            {s}
+                          </button>
+                        ))}
+                      </div>
+                    </motion.div>
+                  </div>
+                ) : (
+                  <Thread
+                    conversation={conversation}
+                    busy={busy}
+                    gutter="24px"
+                    onRollback={(itemId) => {
+                      const restored = rollbackConversation(conversation.id, itemId);
+                      if (restored !== null) {
+                        setRestoreDraft({ seq: Date.now(), text: restored });
+                      }
+                    }}
+                  />
+                )}
+
+                <div className="shrink-0 px-5 pb-4 pt-1">
+                  <div className="mx-auto w-full max-w-3xl">
+                    <Composer
+                      busy={busy}
+                      onSend={sendText}
+                      onStop={() => { if (openId) stop(openId); }}
+                      restoreDraft={restoreDraft}
+                      key={openId ?? 'new'}
+                    />
+                  </div>
                 </div>
-              </div>
-            </>
-          )}
-        </section>
-      </div>
+              </>
+            )}
+          </section>
+        </Panel>
+
+        {rightPaneOpen && (
+          <>
+            <Separator className="w-[1px] bg-white/[0.06] transition-colors hover:bg-cyan-400/50" />
+            <Panel defaultSize="38%" minSize="22%">
+              <WorkbenchRightPane />
+            </Panel>
+          </>
+        )}
+      </Group>
     </motion.div>
   );
 }

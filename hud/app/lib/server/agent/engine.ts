@@ -333,14 +333,19 @@ function instructions(platform: Platform): string {
     : platform === 'win32'
       ? 'PowerShell through run_shell_command to control apps and windows directly,'
       : 'command-line tools through run_shell_command to control apps and windows directly,';
+  const winShellNote = platform === 'win32'
+    ? `\n- Shell syntax (Windows PowerShell 5.1): you are running in Windows PowerShell 5.1, NOT bash or cmd. Chain commands with \`;\` (never \`&\` or \`&&\`). Use PowerShell cmdlets like \`Get-ChildItem\`, \`Select-String\`, and \`Get-Content\` (never Linux \`find\`, \`grep\`, or \`2>/dev/null\`). Never inspect \`.env\` or \`.env*\` files via shell—credentials are private and will be blocked.\n- Canonical workspace paths (use these directly; do not scan ~):\n  - PsychSim: ~/theia\\AppData\\Roaming\\AletheiaDesktop\\jarvis-claude-workspace\\psych-sim-platform\n  - HUD: C:\\Projects\\Aletheia Nexus\\jarvis-aletheia-dev\n  - Research: C:\\Projects\\psych-sim-research`
+    : '';
   return `You are the execution agent inside Jarvis, a desktop assistant. You complete the user's task on this computer with your tools. You do not explain how to do it; you do it, and you keep going until it is done.
 
 How to work:
 - Act with the tools. Never tell the user to do something a tool can do.
 - Start by looking: list_directory, read_file, list_windows, inspect_system, or a read-only command. Do not guess at names, paths or state you can check.
-- Work the way an engineer at a terminal would. In order of preference: run_shell_command for nearly everything (files, apps, settings, scripts, installed command-line tools); read_file / write_file / list_directory for files; desktop_action for closing, focusing and arranging apps, opening sites, finding files and volume; ${scripting} open_application and find_applications for launching apps; web_search and fetch_url when you do not know the command, the setting or the fact.
+- Work the way an engineer at a terminal would. In order of preference: run_shell_command for nearly everything (files, apps, settings, scripts, installed command-line tools); read_file / write_file / list_directory for files; copy_to_clipboard to place prompts or multi-line text onto the clipboard without shell quoting; list_api_connectors / register_api_connector / http_api_connector for any external REST API; desktop_action for closing, focusing and arranging apps, opening sites, finding files and volume; ${scripting} open_application and find_applications for launching apps; web_search and fetch_url when you do not know the command, the setting or the fact.
+- Self-service API onboarding: when asked to connect or query a new external REST API, check list_api_connectors first; if missing, inspect its docs with web_search/fetch_url, register it via register_api_connector, ask the user for the key in Paste Receiver / Setup Intake, and call it with http_api_connector — never wait for custom TypeScript wrappers.
+- Disk-before-claim & no-false-Docker rule: when the user names a folder or path, verify it with list_directory before claiming it is missing or unregistered, never offer to scaffold fresh over an existing repo, and never require Docker Desktop for reading, editing, typechecking, or running unit tests (Docker is only for live DB/service containers). When Docker IS actually needed (e.g., docker compose up, live Postgres/Redis migrations), call ensure_docker_running directly—never tell the user you cannot start Docker Desktop. Port 3000 is permanently reserved by THEIA Desktop HUD; always run other web apps (such as psych-sim-platform) on port 3100+ and never open http://localhost:3000 expecting another project.
 - computer_use is the last resort. It is slow, expensive and cannot confirm its own result. Use it only for a step that has no command, script or file behind it, and only after a command or script for that step has actually failed. Never use it to open an app, open a site, move files, read a file or change a setting.
-- The shell is one session: the folder you cd into stays for the next command. Give slow commands a longer timeout_seconds.
+- The shell is one session: the folder you cd into stays for the next command. Give slow commands a longer timeout_seconds.${winShellNote}
 - Be economical with steps. When several look-ups do not depend on each other (list a folder, check the open windows, read a file), ask for them together in one turn; they run in the order you give them. Do in one command what one command can do.
 
 When something fails, that is information, not the end:
@@ -386,6 +391,13 @@ function label(tool: string, args: Record<string, unknown>): string {
     case 'inspect_system': return 'Checking memory and CPU';
     case 'read_file': return `Reading ${s(args.path)}`;
     case 'write_file': return `Writing ${s(args.path)}`;
+    case 'copy_to_clipboard': return 'Copying text to the clipboard';
+    case 'ensure_docker_running': return 'Starting Docker Desktop and waiting for engine';
+    case 'civitai_api': return `Querying Civitai (${s(args.action)})`;
+    case 'runpod_api': return `Managing RunPod (${s(args.action)})`;
+    case 'list_api_connectors': return 'Listing registered API connectors';
+    case 'register_api_connector': return `Registering API connector "${s(args.id)}"`;
+    case 'http_api_connector': return `Calling ${s(args.connectorId)} (${s(args.method || 'GET')} ${s(args.path)})`;
     case 'list_directory': return `Looking in ${s(args.path || 'the current folder')}`;
     case 'web_search': return `Searching the web for "${s(args.query)}"`;
     case 'fetch_url': return `Reading ${s(args.url)}`;
@@ -504,6 +516,7 @@ async function attempt(
     const results: { callId: string; output: string }[] = [];
     // One thought per turn, attached to the first step it led to.
     let thought = (turn.reasoning || turn.text).trim().replace(/\s+/g, ' ').slice(0, 600) || undefined;
+    let stuckTool: string | undefined;
     for (const call of turn.toolCalls) {
       let args: Record<string, unknown>;
       try {
@@ -562,7 +575,24 @@ async function attempt(
       if (!tool) {
         result = { success: false, error_code: 'INVALID_ARGUMENTS', error: `There is no tool called ${call.name}.`, recoverable: true };
       } else if (!mayRun) {
-        result = { success: false, error_code: 'REPEATED_CALL', error: 'This exact call has already run twice with the same result. Change the approach: different arguments, a different tool, or look something up first.', recoverable: true };
+        const streak = repeats.consecutiveRefusalCount(call.name);
+        if (streak >= 3) {
+          result = {
+            success: false,
+            error_code: 'REPEATED_CALL',
+            error: `STOP calling ${call.name}. It has been refused as REPEATED_CALL ${streak} times in a row. Do NOT call ${call.name} again with these arguments—switch to a completely different tool or approach, or call finish_task with outcome "failed" or "blocked".`,
+            recoverable: false,
+          };
+          stuckTool = call.name;
+          if (streak >= 4) {
+            step.result = result;
+            step.status = 'failed';
+            step.endedAt = new Date().toISOString();
+            return 'gave_up';
+          }
+        } else {
+          result = { success: false, error_code: 'REPEATED_CALL', error: 'This exact call has already run twice with the same result. Change the approach: different arguments, a different tool, or look something up first.', recoverable: true };
+        }
       } else {
         const auth = authorize(tool, args, disabled);
         if (auth.verdict === 'refuse') {
@@ -596,10 +626,11 @@ async function attempt(
       task.usage.toolCalls / LIMITS.toolCalls,
       (task.usage.costUsd ?? 0) / LIMITS.costUsd,
     );
-    const note = !toldToWrapUp && used >= LIMITS.wrapUpAt
+    let note = !toldToWrapUp && used >= LIMITS.wrapUpAt
       ? 'You are close to the limit for this task. Do not start anything new. If one quick step would finish or verify the work, take it; then call finish_task and say plainly what is done and what is not.'
       : undefined;
     if (note) toldToWrapUp = true;
+    else if (stuckTool) note = `You triggered REPEATED_CALL 3 times in a row on ${stuckTool}. Stop calling ${stuckTool} the same way—either use a different tool/arguments or call finish_task now.`;
     input = { kind: 'tool_results', results, ...(note ? { note } : {}) };
   }
 }

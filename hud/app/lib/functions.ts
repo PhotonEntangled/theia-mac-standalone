@@ -18,7 +18,6 @@ import { startsWithoutAsking } from './approvals';
 import { resolveLocation } from './location';
 import { PRESENT_FUNCTIONS } from './present-tools';
 import { PROJECT_FUNCTIONS } from './project-tools';
-import { CLAUDE_FUNCTIONS } from './claude-tools';
 import { CODER_FUNCTIONS } from './coder-tools';
 import { CAD_FUNCTIONS } from './cad-tools';
 import type { NoteOwner } from './message/bridge';
@@ -641,7 +640,8 @@ export const FUNCTION_REGISTRY: JarvisFunction[] = [
         'It returns immediately, while the clicking and typing continue in the background. ' +
         'A result of "running" means it has started: say so in one short sentence and do not call this again. ' +
         'A result of "already_running" or "already_finished" means it is the same task: report that and do not call this again. ' +
-        'The outcome arrives later on its own. That note is not a failure and not a reason to retry.',
+        'The outcome arrives later on its own. That note is not a failure and not a reason to retry. ' +
+        'For capturing text from web apps like Discord, instruct `computer_use` to use `record_capture` (never `Ctrl+A`/`Ctrl+C`) and verify `captured_file` is returned before claiming capture succeeded or moving to another channel.',
       parameters: {
         type: 'object',
         properties: {
@@ -2150,7 +2150,7 @@ export const FUNCTION_REGISTRY: JarvisFunction[] = [
         properties: {
           command: {
             type: 'string',
-            enum: ['play', 'search', 'pause', 'resume', 'stop'],
+            enum: ['play', 'search', 'open_research', 'open_discord', 'pull_transcript', 'pause', 'resume', 'stop'],
           },
           query: {
             type: 'string',
@@ -2158,7 +2158,7 @@ export const FUNCTION_REGISTRY: JarvisFunction[] = [
           },
           url: {
             type: 'string',
-            description: 'A specific YouTube link or video id to play, if the user gave one.',
+            description: 'A specific YouTube link or video id to play or pull transcript for, if the user gave one.',
           },
         },
         required: ['command'],
@@ -2175,6 +2175,10 @@ export const FUNCTION_REGISTRY: JarvisFunction[] = [
         youtubeCommand = { type: 'search', query };
       } else if (command === 'play') {
         youtubeCommand = { type: 'play', query: query || undefined, url: url || undefined };
+      } else if (command === 'open_research' || command === 'open_discord') {
+        youtubeCommand = { type: command };
+      } else if (command === 'pull_transcript') {
+        youtubeCommand = { type: 'pull_transcript', videoId: url || undefined };
       } else if (command === 'pause' || command === 'resume' || command === 'stop') {
         youtubeCommand = { type: command };
       } else {
@@ -2186,11 +2190,81 @@ export const FUNCTION_REGISTRY: JarvisFunction[] = [
       const messages: Record<YouTubeCommand['type'], string> = {
         play: query ? `Playing the top YouTube result for "${query}".` : url ? 'Playing that video.' : 'Resuming the video.',
         search: `Showing YouTube results for "${query}".`,
+        open_research: 'Opening your YouTube Research playlist.',
+        open_discord: 'Opening the Discord Frontier research panel.',
+        pull_transcript: 'Pulling transcript into Debby research.',
         pause: 'Paused.',
         resume: 'Resumed.',
         stop: 'Stopped the video.',
       };
       return { success: true, message: messages[command] };
+    },
+  },
+  {
+    name: 'research_ingest_clipboard',
+    label: 'Ingest Clipboard or Capture to Research',
+    description: 'Read copied Discord/article text from clipboard or latest computer_use capture file and compile an AI_PROPOSED Debby research directive',
+    tool: {
+      type: 'function',
+      name: 'research_ingest_clipboard',
+      description:
+        'Compiles an AI_PROPOSED Debby research directive in THEIA-Vault/Sources/discord/ from either the current clipboard or a saved computer_use capture file. ' +
+        'Works even when the HUD window is unfocused: pass `fromLatestCapture: true` (or `captureFile`) after `computer_use` completes, or omit both to try clipboard first with automatic fallback to the latest capture file.',
+      parameters: {
+        type: 'object',
+        properties: {
+          channelName: { type: 'string', description: 'Optional Discord channel or thread name.' },
+          topic: { type: 'string', description: 'Optional topic title for the compiled directive.' },
+          captureFile: { type: 'string', description: 'Optional capture-*.txt filename or path inside ~/.aletheia/computer-use-captures.' },
+          fromLatestCapture: { type: 'boolean', description: 'Set true to ingest the newest computer_use capture-*.txt file directly without clipboard focus.' },
+        },
+      },
+    },
+    handler: async (args) => {
+      try {
+        const captureFile = typeof args.captureFile === 'string' && args.captureFile.trim() ? args.captureFile.trim() : undefined;
+        const fromLatestCapture = args.fromLatestCapture === true;
+        let clip = '';
+        if (!captureFile && !fromLatestCapture) {
+          try {
+            clip = (await navigator.clipboard.readText()) || '';
+          } catch {
+            clip = '';
+          }
+        }
+        const payload: Record<string, unknown> = {
+          action: 'import',
+          channelName: typeof args.channelName === 'string' ? args.channelName : undefined,
+          topic: typeof args.topic === 'string' ? args.topic : undefined,
+        };
+        if (captureFile) {
+          payload.captureFile = captureFile;
+        } else if (fromLatestCapture || !clip.trim()) {
+          payload.fromLatestCapture = true;
+        } else {
+          payload.text = clip;
+        }
+        const res = await fetch('/api/aletheia/research/discord', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          parsedCount?: number;
+          directive?: { fileName?: string };
+          error?: string;
+        };
+        if (!res.ok || !data.ok) {
+          return { error: data.error || 'Could not ingest Discord capture/clipboard text.' };
+        }
+        return {
+          success: true,
+          message: `Ingested ${data.parsedCount ?? 0} message(s) as AI_PROPOSED directive ${data.directive?.fileName ?? ''}.`,
+        };
+      } catch (err) {
+        return { error: err instanceof Error ? err.message : 'Discord ingest failed.' };
+      }
     },
   },
   {
@@ -3044,6 +3118,70 @@ export const FUNCTION_REGISTRY: JarvisFunction[] = [
     },
   },
   {
+    name: 'aletheia_api_connector',
+    label: 'Universal API Connector',
+    description: 'List, register, test, or call any self-service REST API connector (Civitai, RunPod, GitHub, ElevenLabs, or custom APIs) without writing custom adapters.',
+    tool: {
+      type: 'function',
+      name: 'aletheia_api_connector',
+      description:
+        'List, register, test, or call registered REST API connectors via /api/aletheia/connectors. ALWAYS call action="list" BEFORE checking recall or asking the user for an API key — keys are loaded server-side from .env.local. Built-ins include "civitai" (GET /me, GET /models with query {favorites: true}), "runpod" (GET /pods), "github", and "elevenlabs".',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['list', 'register', 'test', 'call'] },
+          connector_id: { type: 'string', description: 'Connector slug, e.g. "civitai", "runpod", or custom id.' },
+          name: { type: 'string', description: 'Human-readable API name (for register).' },
+          base_url: { type: 'string', description: 'HTTPS base URL (for register).' },
+          auth_scheme: { type: 'string', enum: ['bearer', 'header', 'query', 'none'] },
+          auth_header_name: { type: 'string' },
+          api_key_env_var: { type: 'string' },
+          docs_url: { type: 'string' },
+          test_endpoint: { type: 'string' },
+          method: { type: 'string', enum: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] },
+          path: { type: 'string', description: 'Relative path under baseUrl.' },
+          query: { type: 'object' },
+          body: { type: 'object' },
+          approved: { type: 'boolean', description: 'Must be true only after explicit user confirmation for non-GET write/spend calls.' },
+        },
+        required: ['action'],
+      },
+    },
+    handler: async (args) => {
+      try {
+        const action = String(args.action || 'list');
+        if (action === 'list') {
+          const res = await fetch('/api/aletheia/connectors');
+          return (await res.json()) as Record<string, unknown>;
+        }
+        const res = await fetch('/api/aletheia/connectors', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action,
+            connectorId: args.connector_id,
+            id: args.connector_id,
+            name: args.name,
+            baseUrl: args.base_url,
+            authScheme: args.auth_scheme,
+            authHeaderName: args.auth_header_name,
+            apiKeyEnvVar: args.api_key_env_var,
+            docsUrl: args.docs_url,
+            testEndpoint: args.test_endpoint,
+            method: args.method,
+            path: args.path,
+            query: args.query,
+            body: args.body,
+            approved: args.approved === true,
+          }),
+        });
+        return (await res.json()) as Record<string, unknown>;
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+  },
+  {
     name: 'fullscreen',
     label: 'Fullscreen',
     description: 'Toggle fullscreen mode on or off for the Jarvis app',
@@ -3619,7 +3757,7 @@ export const FUNCTION_REGISTRY: JarvisFunction[] = [
         properties: {
           text: {
             type: 'string',
-            description: 'The single fact to remember, as a short self-contained statement about the user.',
+            description: 'The fact or research note to remember (up to 4000 characters), as a self-contained statement about the user or project.',
           },
           category: {
             type: 'string',
@@ -3666,8 +3804,9 @@ export const FUNCTION_REGISTRY: JarvisFunction[] = [
       type: 'function',
       name: 'recall',
       description:
-        'Search everything previously remembered about the user. Call before answering any question that depends on ' +
-        'personal context not stated in this conversation, and before asking the user to repeat something.',
+        'Search unified memory across local facts, saved markdown memory files, recent session traces, and the THEIA-Vault Spine vault. ' +
+        'Call before answering any question that depends on personal or project context not stated in this conversation, and before asking the user to repeat something. ' +
+        'Do NOT use recall to look up API keys, tokens, or credentials — call aletheia_api_connector(action="list") instead.',
       parameters: {
         type: 'object',
         properties: {
@@ -3677,7 +3816,7 @@ export const FUNCTION_REGISTRY: JarvisFunction[] = [
           },
           limit: {
             type: 'number',
-            description: 'Maximum number of memories to return. Defaults to 5.',
+            description: 'Maximum number of memories to return. Defaults to 10.',
           },
         },
         required: ['query'],
@@ -3698,11 +3837,13 @@ export const FUNCTION_REGISTRY: JarvisFunction[] = [
         });
         const data = await res.json() as {
           ok?: boolean; error?: string; count?: number; summary?: string;
-          memories?: { text: string; category: string }[];
+          sources?: Record<string, number>;
+          memories?: { text: string; category: string; source?: string; title?: string; path?: string }[];
         };
         if (!res.ok || !data.ok) return { error: data.error ?? 'Could not search memories.' };
         return {
           count: data.count ?? 0,
+          sources: data.sources,
           memories: data.memories ?? [],
           summary: data.summary ?? 'No matching memories.',
         };
@@ -3761,7 +3902,6 @@ export const FUNCTION_REGISTRY: JarvisFunction[] = [
   ...AGENT_FUNCTIONS,
   ...CODER_FUNCTIONS,
   ...CAD_FUNCTIONS,
-  ...CLAUDE_FUNCTIONS,
   ...PRESENT_FUNCTIONS,
   ...PROJECT_FUNCTIONS,
   ...HUD_FUNCTIONS,
@@ -3773,7 +3913,7 @@ export const FUNCTION_REGISTRY: JarvisFunction[] = [
 // The widget builder gets the tool list so generated widgets can call Jarvis's tools.
 setToolCatalogueProvider(() =>
   FUNCTION_REGISTRY
-    .filter((f) => !['run_shell_command', 'computer_use', 'jarvis_execute_task', 'coding_agent', 'cad_agent', 'claude_agent', 'open_terminal', 'send_email', 'forget', 'lock_interface', 'build_widget', 'show_widget', 'present'].includes(f.name))
+    .filter((f) => !['run_shell_command', 'computer_use', 'jarvis_execute_task', 'coding_agent', 'cad_agent', 'open_terminal', 'send_email', 'forget', 'lock_interface', 'build_widget', 'show_widget', 'present'].includes(f.name))
     .map((f) => ({ name: f.name, description: f.tool.description, parameters: f.tool.parameters })),
 );
 

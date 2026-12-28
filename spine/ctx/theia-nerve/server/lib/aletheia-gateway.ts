@@ -2867,7 +2867,7 @@ export async function dispatchCompiledTasksToKanban(
 export type PodBusinessMode = 'dark-factory' | 'debby' | 'kurzgesagt' | 'nz-tradies';
 
 const DEBBY_POD_RE =
-  /\b(debby|paper\s*\d+|p\d{1,2}\b|fine[- ]tuning|theolog|philosoph|orthod|patristic|otc-\d+|apologet|cosmolog|design argument|palamas|maximus|trinity|research packet|aletheiorama)\b/i;
+  /\b(debby|paper\s*\d+|p\d{1,2}\b|fine[- ]tuning|theolog|philosoph|orthod|patristic|otc-\d+|apologet|cosmolog|design argument|palamas|maximus|trinity|research packet|THEIA-Vault)\b/i;
 const KURZGESAGT_POD_RE =
   /\b(kurzgesagt|youtube|short[- ]form|storyboard|animation|voiceover|manim|remotion|video script)\b/i;
 const NZ_TRADIES_POD_RE =
@@ -3373,7 +3373,7 @@ export async function dispatchSpecialistPod(input: {
         title: `[Debby Stage 1] Primary Research: ${missionTitle}`,
         role: 'primary-source-researcher',
         labels: ['debby', 'primary-source-researcher', 'stage_1'],
-        compiled_task_prompt: `Inspect primary patristic/analytic sources & ALETHEIORAMA Papers for:\n${goal}`,
+        compiled_task_prompt: `Inspect primary patristic/analytic sources & THEIA-Vault Papers for:\n${goal}`,
       },
       {
         stage_id: 'stage_2',
@@ -3657,7 +3657,7 @@ export async function dispatchSpecialistPod(input: {
       `\nPod Team Roster (Sequential Shared Worktree): ${teamRosterLine}` +
       `\nAssigned Code Worktree Write Root: ${assignedWorktreeDir}` +
       `\nWORKTREE ISOLATION (HARD RULE): All code edits, git commits, and test runs MUST execute inside ${assignedWorktreeDir}. NEVER cd into /srv/aletheia/external-repos/* to edit files, run mutating scripts, or commit — canonical repos are READ-ONLY to pod workers.` +
-      `\nRead-only Obsidian Vault: /srv/aletheia/vault/ALETHEIORAMA (Papers/, Debby Research/, Sources/).` +
+      `\nRead-only Obsidian Vault: /srv/aletheia/vault/THEIA-Vault (Papers/, Debby Research/, Sources/).` +
       `\nResearch/verification tools available: read_file, list_dir, write_file, exec (worktree node_modules/.bin/vitest on PATH), web_search, fetch_url.` +
       `\nPath Verification Gate: Verify every source path exists and confirm the exact destination directory inside ${assignedWorktreeDir} or the artifact folder before writing. Never guess output directories.`;
     const directiveNote =

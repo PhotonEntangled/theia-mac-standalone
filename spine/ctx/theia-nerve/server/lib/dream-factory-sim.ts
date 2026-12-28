@@ -2,7 +2,7 @@
  * Dream Factory ZTE — Subsystem-Scoped Self-Improvement Memory (SIM) Ledger.
  *
  * Implements arXiv:2611.18856 (SIM) + arXiv:2609.24972 (RRSI negative evidence & 14-day pruner):
- * - Stored in node:sqlite WAL at /srv/aletheia/data/dream-sim.sqlite (NEVER inside ALETHEIORAMA).
+ * - Stored in node:sqlite WAL at /srv/aletheia/data/dream-sim.sqlite (NEVER inside THEIA-Vault).
  * - Always pairs problem_summary + mechanism_attempted + predicted_fixes_json + outcome + eval_evidence
  *   (prevents Problem-Only Memory failure mode).
  * - Records accepted, rejected, and reverted attempts.

@@ -1,5 +1,5 @@
 /**
- * Layer 0 / Layer 1 Obsidian Vault Indexer (ALETHEIORAMA)
+ * Layer 0 / Layer 1 Obsidian Vault Indexer (THEIA-Vault)
  *
  * - Zero-daemon SQLite (node:sqlite WAL + FTS5) at /srv/aletheia/data/vault-graph.sqlite
  *   (NEVER stored inside the Syncthing-synced vault directory).
@@ -25,7 +25,7 @@ import { resolveEnvVar } from './openrouter-pricing.js';
 
 export const DEFAULT_VAULT_DIR = resolveEnvVar(
   'ALETHEIA_VAULT_DIR',
-  '/srv/aletheia/vault/ALETHEIORAMA',
+  '/srv/aletheia/vault/THEIA-Vault',
 );
 export const DEFAULT_DATA_DIR = resolveEnvVar('ALETHEIA_DATA_DIR', '/srv/aletheia/data');
 export const DEFAULT_VAULT_GRAPH_DB_PATH = resolveEnvVar(
@@ -586,14 +586,14 @@ export function generateVaultIndexMd(
 
   const sections: string[] = [
     '---',
-    'title: ALETHEIORAMA Vault Map',
+    'title: THEIA-Vault Vault Map',
     'type: moc',
     `vault_tree_sha: "${treeSha}"`,
     `note_count: ${allNotes.length}`,
     `generated_at_utc: "${generatedAt}"`,
     'tags: [theia-memory, moc, index]',
     '---',
-    '# ALETHEIORAMA Vault Map',
+    '# THEIA-Vault Vault Map',
     `tree=\`${treeSha}\` · notes=${allNotes.length} · mode=${publicOnly ? 'public' : 'full'}`,
     '',
     '## Folders',

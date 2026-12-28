@@ -17,6 +17,9 @@ import {
   type TopologyTelemetry,
 } from '../../aletheia/SwarmTopologyView';
 import { FeatureMapMatrix } from '../../aletheia/FeatureMapMatrix';
+import { ArchitectureMapView } from '../../aletheia/ArchitectureMapView';
+import { MetaFactoryView, type MetaFactoryLibraryResponse } from '../../aletheia/MetaFactoryView';
+import type { SlotInTemplate, SystemArchitectureSnapshot } from '../../../lib/server/architectureScanner';
 import type { FeatureMapItem, FeatureMapMode, FeatureMapStatus } from '../../../lib/server/featureMapStore';
 
 interface SpecialistSummary {
@@ -100,9 +103,15 @@ function agoShort(ts: number): string {
 export function AgentTeamWidget() {
   const [data, setData] = useState<TeamPayload | null>(null);
   const [mode, setMode] = useState<string>('all');
-  const [tab, setTab] = useState<'graph' | 'pods' | 'map' | 'comms' | 'roster'>('graph');
+  const [tab, setTab] = useState<'graph' | 'meta' | 'pods' | 'map' | 'arch' | 'comms' | 'roster'>('graph');
   const [expandedOpen, setExpandedOpen] = useState(false);
   const [matrixOpen, setMatrixOpen] = useState(false);
+  const [archOpen, setArchOpen] = useState(false);
+  const [metaOpen, setMetaOpen] = useState(false);
+  const [archSnapshot, setArchSnapshot] = useState<SystemArchitectureSnapshot | null>(null);
+  const [archLoading, setArchLoading] = useState(false);
+  const [metaLibrary, setMetaLibrary] = useState<MetaFactoryLibraryResponse | null>(null);
+  const [metaLoading, setMetaLoading] = useState(false);
   const [featureMap, setFeatureMap] = useState<{ items: FeatureMapItem[]; levelCurrent: number; levelTotal: number } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
@@ -127,6 +136,48 @@ export function AgentTeamWidget() {
       /* ignore */
     }
   }, []);
+
+  const loadArchitecture = useCallback(async (force = false) => {
+    setArchLoading(true);
+    try {
+      const res = await fetch(`/api/aletheia/architecture${force ? '?refresh=1' : ''}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const json = (await res.json()) as SystemArchitectureSnapshot;
+      if (json.ok && Array.isArray(json.subsystems)) {
+        setArchSnapshot(json);
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      setArchLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'arch' || archOpen) {
+      void loadArchitecture(false);
+    }
+  }, [tab, archOpen, loadArchitecture]);
+
+  const loadMetaFactory = useCallback(async () => {
+    setMetaLoading(true);
+    try {
+      const res = await fetch('/api/aletheia/meta-factory', { cache: 'no-store' });
+      if (!res.ok) return;
+      const json = (await res.json()) as MetaFactoryLibraryResponse;
+      setMetaLibrary(json);
+    } catch {
+      /* ignore */
+    } finally {
+      setMetaLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'meta' || metaOpen) {
+      void loadMetaFactory();
+    }
+  }, [tab, metaOpen, loadMetaFactory]);
 
   useEffect(() => {
     void loadFeatureMap(effectiveMapMode);
@@ -183,6 +234,32 @@ export function AgentTeamWidget() {
       await loadFeatureMap(effectiveMapMode);
     },
     [effectiveMapMode, loadFeatureMap],
+  );
+
+  const dispatchScopedFeature = useCallback(
+    async (template: SlotInTemplate, customGoal?: string) => {
+      if (busyAction) return;
+      sfx('select_confirm', 0.45);
+      setBusyAction(`slot:${template.id}`);
+      try {
+        await fetch('/api/aletheia/factory', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'dispatch',
+            title: `[ARCH] ${template.label}`,
+            description: customGoal || template.goalTemplate,
+            labels: [template.podMode, 'architecture-slot', template.id],
+            priority: 'high',
+            executeNow: true,
+          }),
+        });
+        await load();
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [busyAction, load],
   );
 
   const addFeatureItem = useCallback(
@@ -314,6 +391,7 @@ export function AgentTeamWidget() {
               {busyAction === 'clear_stale' ? 'Clearing…' : 'Clear Stale'}
             </button>
           )}
+
         {tab === 'comms' && (
             <button
               type="button"
@@ -366,8 +444,8 @@ export function AgentTeamWidget() {
             </button>
           ))}
         </div>
-        <div className="flex gap-1">
-          {(['graph', 'pods', 'map', 'comms', 'roster'] as const).map((t) => (
+        <div className="flex flex-wrap gap-1">
+          {(['graph', 'meta', 'pods', 'map', 'arch', 'comms', 'roster'] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -495,6 +573,29 @@ export function AgentTeamWidget() {
           </div>
         )}
 
+        {tab === 'meta' && (
+          <MetaFactoryView
+            library={metaLibrary}
+            loading={metaLoading}
+            modeFilter={mode}
+            compact
+            onRefresh={() => void loadMetaFactory()}
+            onOpenModal={() => setMetaOpen(true)}
+          />
+        )}
+
+        {tab === 'arch' && (
+          <ArchitectureMapView
+            snapshot={archSnapshot}
+            loading={archLoading}
+            compact
+            busyAction={busyAction}
+            onRefresh={(force) => void loadArchitecture(Boolean(force))}
+            onOpenBlueprint={() => setArchOpen(true)}
+            onDispatchScopedFeature={(tpl, goal) => void dispatchScopedFeature(tpl, goal)}
+          />
+        )}
+
         {tab === 'comms' && (
           commsFeed.length === 0 && notifications.length === 0 ? (
             <p className="py-4 text-center text-[11.5px] text-[var(--jv-faint)]">No recent inter-agent tool calls or handoffs.</p>
@@ -603,6 +704,75 @@ export function AgentTeamWidget() {
                 busyAction={busyAction}
                 onAction={runFactoryAction}
                 onRefresh={() => void load()}
+              />
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+      {metaOpen && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 z-[84] flex items-center justify-center p-4 jv-sans"
+          style={{ background: 'rgba(2,4,10,0.72)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="THEIA Meta-Factory Library"
+        >
+          <div className="jv-glass-strong flex max-h-[92vh] w-full max-w-[1140px] flex-col overflow-hidden text-[var(--jv-ink)]">
+            <header className="flex items-center justify-between gap-3 border-b border-white/10 px-6 py-4">
+              <div>
+                <p className="jv-readout">ARCHIVE-AND-SPECIALIZE META-FACTORY</p>
+                <h2 className="jv-title text-[19px] font-semibold">THEIA Versioned Factory Lineage &amp; G06 Changelogs</h2>
+              </div>
+              <button
+                type="button"
+                className="jv-btn sm quiet"
+                onClick={() => { sfx('click', 0.4); setMetaOpen(false); }}
+              >
+                Close
+              </button>
+            </header>
+            <div className="jv-scroll min-h-0 flex-1 overflow-y-auto p-6">
+              <MetaFactoryView
+                library={metaLibrary}
+                loading={metaLoading}
+                modeFilter={mode}
+                onRefresh={() => void loadMetaFactory()}
+              />
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+      {archOpen && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 z-[84] flex items-center justify-center p-4 jv-sans"
+          style={{ background: 'rgba(2,4,10,0.72)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="THEIA System Architecture Blueprint"
+        >
+          <div className="jv-glass-strong flex max-h-[92vh] w-full max-w-[1180px] flex-col overflow-hidden text-[var(--jv-ink)]">
+            <header className="flex items-center justify-between gap-3 border-b border-white/10 px-6 py-4">
+              <div>
+                <p className="jv-readout">CODE-SCANNED ARCHITECTURE BLUEPRINT</p>
+                <h2 className="jv-title text-[19px] font-semibold">THEIA Subsystems, Git Provenance &amp; Feature Slot-In Map</h2>
+              </div>
+              <button
+                type="button"
+                className="jv-btn sm quiet"
+                onClick={() => { sfx('click', 0.4); setArchOpen(false); }}
+              >
+                Close
+              </button>
+            </header>
+            <div className="jv-scroll min-h-0 flex-1 overflow-y-auto p-6">
+              <ArchitectureMapView
+                snapshot={archSnapshot}
+                loading={archLoading}
+                busyAction={busyAction}
+                onRefresh={(force) => void loadArchitecture(Boolean(force))}
+                onDispatchScopedFeature={(tpl, goal) => void dispatchScopedFeature(tpl, goal)}
               />
             </div>
           </div>

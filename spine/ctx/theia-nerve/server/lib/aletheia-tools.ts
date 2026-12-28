@@ -9,7 +9,7 @@ import { getSecurityStatus } from './aletheia-security.js';
  * Tools:
  *  1. fetch_url          — Public web pages + X/Twitter (fxtwitter + yt-dlp --dump-json) + YouTube (yt-dlp --dump-json)
  *  2. web_search         — Live public web search (Bing RSS + Wikipedia API fallback)
- *  3. ingest_media       — Invoke /srv/aletheia/ingest/aletheia-ingest --url <url> into ALETHEIORAMA/Sources/
+ *  3. ingest_media       — Invoke /srv/aletheia/ingest/aletheia-ingest --url <url> into THEIA-Vault/Sources/
  *  4. run_server_cmd     — Sandboxed, L0 + L6 Jev guarded, logged shell execution (30s timeout, 8KB cap)
  *  4b. remote_exec       — One SSH lane to an allowlisted host. Reuses run_server_cmd L0 + L6 (30s, 8KB cap)
  *  5. dispatch_worker    — Jev-guided worker/factory classifier + durable-pi + Kanban Board launcher
@@ -369,7 +369,7 @@ export const THEIA_OPENROUTER_TOOLS: OpenRouterToolDefinition[] = [
     function: {
       name: 'ingest_media',
       description:
-        'Run /srv/aletheia/ingest/aletheia-ingest --url <url> to download, transcribe (via local Parakeet CUDA), and distill a YouTube video, X video, or web article into ALETHEIORAMA/Sources/.',
+        'Run /srv/aletheia/ingest/aletheia-ingest --url <url> to download, transcribe (via local Parakeet CUDA), and distill a YouTube video, X video, or web article into THEIA-Vault/Sources/.',
       parameters: {
         type: 'object',
         properties: {
@@ -387,7 +387,7 @@ export const THEIA_OPENROUTER_TOOLS: OpenRouterToolDefinition[] = [
     function: {
       name: 'run_server_cmd',
       description:
-        'Execute a safe, logged shell command on aletheia-server inside the workspace sandbox (/srv/aletheia/worktrees by default; 30s timeout, output capped). Protected by both L0 regex blocks and L6 Jev semantic intent guardrail. Destructive commands, secret/.env reads, benchmark access, and modifying ALETHEIORAMA user notes are strictly blocked.',
+        'Execute a safe, logged shell command on aletheia-server inside the workspace sandbox (/srv/aletheia/worktrees by default; 30s timeout, output capped). Protected by both L0 regex blocks and L6 Jev semantic intent guardrail. Destructive commands, secret/.env reads, benchmark access, and modifying THEIA-Vault user notes are strictly blocked.',
       parameters: {
         type: 'object',
         properties: {
@@ -669,7 +669,7 @@ export const THEIA_OPENROUTER_TOOLS: OpenRouterToolDefinition[] = [
           },
           vault_context: {
             type: 'string',
-            description: 'Optional short excerpts or note titles from ALETHEIORAMA to ground the specialist.',
+            description: 'Optional short excerpts or note titles from THEIA-Vault to ground the specialist.',
           },
         },
         required: ['tier', 'question'],
@@ -772,13 +772,13 @@ export const THEIA_OPENROUTER_TOOLS: OpenRouterToolDefinition[] = [
     function: {
       name: 'ask_jev_file',
       description:
-        'L8 Zero-Context File Screening: screen a single file inside ALETHEIORAMA, /srv/aletheia/logs, /srv/aletheia/prompts, or /srv/aletheia/stack/theia-nerve using Jev and return ONLY a compact JSON verdict + confidence. Only for yes/no, multiple-choice, or weighted-factor screening — never for listing folders or reading/summarizing prose (use read_vault_note instead).',
+        'L8 Zero-Context File Screening: screen a single file inside THEIA-Vault, /srv/aletheia/logs, /srv/aletheia/prompts, or /srv/aletheia/stack/theia-nerve using Jev and return ONLY a compact JSON verdict + confidence. Only for yes/no, multiple-choice, or weighted-factor screening — never for listing folders or reading/summarizing prose (use read_vault_note instead).',
       parameters: {
         type: 'object',
         properties: {
           path: {
             type: 'string',
-            description: 'Absolute path inside allowed roots, or relative path inside /srv/aletheia/vault/ALETHEIORAMA.',
+            description: 'Absolute path inside allowed roots, or relative path inside /srv/aletheia/vault/THEIA-Vault.',
           },
           mode: {
             type: 'string',
@@ -1001,7 +1001,7 @@ export const THEIA_OPENROUTER_TOOLS: OpenRouterToolDefinition[] = [
     function: {
       name: 'journal_log',
       description:
-        'Structure and save a personal Voice Journal / Diary entry into the Obsidian vault (ALETHEIORAMA/Journal/YYYY-MM-DD.md in Pacific/Auckland time) and journal index.',
+        'Structure and save a personal Voice Journal / Diary entry into the Obsidian vault (THEIA-Vault/Journal/YYYY-MM-DD.md in Pacific/Auckland time) and journal index.',
       parameters: {
         type: 'object',
         properties: {
@@ -1120,7 +1120,7 @@ export const THEIA_OPENROUTER_TOOLS: OpenRouterToolDefinition[] = [
     type: 'function',
     function: {
       name: 'search_vault',
-      description: 'Find read-only ALETHEIORAMA notes by title, folder, and indexed contents. Use for papers or drafts mentioned in the vault, when you do not know the path. Pass the returned vault_path to open_source only if it matches the request.',
+      description: 'Find read-only THEIA-Vault notes by title, folder, and indexed contents. Use for papers or drafts mentioned in the vault, when you do not know the path. Pass the returned vault_path to open_source only if it matches the request.',
       parameters: {
         type: 'object',
         properties: {
@@ -1136,13 +1136,13 @@ export const THEIA_OPENROUTER_TOOLS: OpenRouterToolDefinition[] = [
     function: {
       name: 'read_vault_note',
       description:
-        'Read prose from a read-only ALETHEIORAMA Obsidian Markdown note (such as Papers 1–11 or drafts). Returns a compact headings outline plus a bounded excerpt (up to 10,000 chars) with optional section heading lookup or character offset pagination so you can summarize, quote accurately, and drive highlight_passage or zoom_to_region.',
+        'Read prose from a read-only THEIA-Vault Obsidian Markdown note (such as Papers 1–11 or drafts). Returns a compact headings outline plus a bounded excerpt (up to 10,000 chars) with optional section heading lookup or character offset pagination so you can summarize, quote accurately, and drive highlight_passage or zoom_to_region.',
       parameters: {
         type: 'object',
         properties: {
           vault_path: {
             type: 'string',
-            description: 'Relative path to a Markdown note inside ALETHEIORAMA (e.g. "Papers/paper-1-fine-grant-palamas-contingent-energies.md").',
+            description: 'Relative path to a Markdown note inside THEIA-Vault (e.g. "Papers/paper-1-fine-grant-palamas-contingent-energies.md").',
           },
           section: {
             type: 'string',
@@ -1185,7 +1185,7 @@ export const THEIA_OPENROUTER_TOOLS: OpenRouterToolDefinition[] = [
           },
           vault_path: {
             type: 'string',
-            description: 'Relative path to a Markdown note inside ALETHEIORAMA (read-only).',
+            description: 'Relative path to a Markdown note inside THEIA-Vault (read-only).',
           },
           title: {
             type: 'string',
@@ -1489,7 +1489,7 @@ export const THEIA_OPENROUTER_TOOLS: OpenRouterToolDefinition[] = [
         properties: {
           root: {
             type: 'string',
-            description: 'Directory under /srv/aletheia/external-repos, /srv/aletheia/worktrees, /srv/aletheia/stack/theia-nerve, or ALETHEIORAMA (short external repo names also accepted).',
+            description: 'Directory under /srv/aletheia/external-repos, /srv/aletheia/worktrees, /srv/aletheia/stack/theia-nerve, or THEIA-Vault (short external repo names also accepted).',
           },
           glob: {
             type: 'string',
@@ -1516,7 +1516,7 @@ export const THEIA_OPENROUTER_TOOLS: OpenRouterToolDefinition[] = [
       parameters: {
         type: 'object',
         properties: {
-          root: { type: 'string', description: 'Directory under /srv/aletheia/external-repos, /srv/aletheia/worktrees, /srv/aletheia/stack/theia-nerve, or ALETHEIORAMA.' },
+          root: { type: 'string', description: 'Directory under /srv/aletheia/external-repos, /srv/aletheia/worktrees, /srv/aletheia/stack/theia-nerve, or THEIA-Vault.' },
           glob: { type: 'string', description: 'Optional glob pattern (ignored if paths provided).' },
           paths: { type: 'array', items: { type: 'string' }, description: 'Optional explicit file paths inside root.' },
           predicate: { type: 'string', description: 'Exact boolean condition evaluated per file.' },
@@ -1536,7 +1536,7 @@ export const THEIA_OPENROUTER_TOOLS: OpenRouterToolDefinition[] = [
       parameters: {
         type: 'object',
         properties: {
-          root: { type: 'string', description: 'Directory under /srv/aletheia/external-repos, /srv/aletheia/worktrees, /srv/aletheia/stack/theia-nerve, or ALETHEIORAMA.' },
+          root: { type: 'string', description: 'Directory under /srv/aletheia/external-repos, /srv/aletheia/worktrees, /srv/aletheia/stack/theia-nerve, or THEIA-Vault.' },
           glob: { type: 'string', description: 'Optional glob pattern (ignored if paths provided).' },
           paths: { type: 'array', items: { type: 'string' }, description: 'Optional explicit file paths inside root.' },
           question: { type: 'string', description: 'Classification question applied to every file.' },
@@ -1626,7 +1626,7 @@ export function selectWorkerModelForTaskType(taskType: WorkerTaskType): {
       return {
         model: 'qwen/qwen4-35b-a3b',
         defaultRole: 'Media Ingest Curator',
-        templateFocus: 'Transcribe/distill into ALETHEIORAMA/Sources/ with clean frontmatter, never touch user notes.',
+        templateFocus: 'Transcribe/distill into THEIA-Vault/Sources/ with clean frontmatter, never touch user notes.',
       };
     default:
       return {
@@ -1695,7 +1695,7 @@ export async function classifyWorkerTaskWithJev(
     ...(taskType === 'coding_factory' ? ['', CODING_STANDARDS_CONTRACT] : []),
     '',
     '## Definition Of Done',
-    '- Execute strictly within scope; do not modify ALETHEIORAMA user notes outside Sources/ and _theia-memory/.',
+    '- Execute strictly within scope; do not modify THEIA-Vault user notes outside Sources/ and _theia-memory/.',
     '- Verify outputs deterministically before reporting; never fabricate citations, logs, or test passes.',
     '- Return a concise structured receipt matching the synced WorkerEnvelope JSON schema below (AI_PROPOSED).',
     '',
@@ -2418,18 +2418,18 @@ export function checkServerCommandSafety(command: string, requestedCwd?: string)
     }
   }
 
-  // Vault write guard: allow read-only inspection of ALETHEIORAMA, block ANY write outside Sources/ & _theia-memory/
+  // Vault write guard: allow read-only inspection of THEIA-Vault, block ANY write outside Sources/ & _theia-memory/
   const sanitizedForVaultWriteCheck = cmd
     .replace(/(?:^|\s)(?:[012]?>|>>)\s*\/dev\/null\b|\b[12]?>\s*\/dev\/null\b/g, ' ')
     .replace(/\b[12]?>&[12]\b/g, ' ');
-  if (/ALETHEIORAMA/i.test(cmd) && VAULT_WRITE_INDICATORS_RE.test(sanitizedForVaultWriteCheck)) {
+  if (/THEIA-Vault/i.test(cmd) && VAULT_WRITE_INDICATORS_RE.test(sanitizedForVaultWriteCheck)) {
     const targetsAllowedVaultSubdir =
-      /ALETHEIORAMA\/(?:Sources|_theia-memory)\//i.test(cmd) &&
-      !/ALETHEIORAMA\/(?!Sources\/|_theia-memory\/)/i.test(cmd);
+      /THEIA-Vault\/(?:Sources|_theia-memory)\//i.test(cmd) &&
+      !/THEIA-Vault\/(?!Sources\/|_theia-memory\/)/i.test(cmd);
     if (!targetsAllowedVaultSubdir) {
       return {
         ok: false,
-        reason: 'BLOCKED: Modifying/deleting ALETHEIORAMA vault notes outside Sources/ and _theia-memory/ is strictly forbidden.',
+        reason: 'BLOCKED: Modifying/deleting THEIA-Vault vault notes outside Sources/ and _theia-memory/ is strictly forbidden.',
       };
     }
   }

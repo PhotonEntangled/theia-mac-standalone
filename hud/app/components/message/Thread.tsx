@@ -18,6 +18,13 @@ import { CodingWidget } from '../HUD/widgets/CodingWidget';
 import { PAGE_ITEMS } from '../RadialNav';
 import { Markdown } from './Markdown';
 import { expandSlashCommand, matchSlashCommands } from '../../lib/slashCommands';
+import { prepareFilesForChat } from '../../lib/multimodalAttachments';
+import {
+  buildAttachmentPromptAndImages,
+  formatFileSize,
+  type ComposerSendPayload,
+  type PreparedAttachment,
+} from '../../lib/multimodalFormat';
 
 /** Re-renders the caller whenever any conversation changes. */
 export function useMessages(): number {
@@ -160,11 +167,77 @@ function Thinking() {
   );
 }
 
-function Row({ item, prev, compact }: { item: MessageItem; prev: MessageItem | undefined; compact: boolean }) {
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void navigator.clipboard?.writeText(text).then(() => {
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1500);
+        }).catch(() => {});
+      }}
+      className="mt-1 cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors hover:bg-white/10 hover:text-[var(--jv-ink)]"
+      style={{ color: copied ? 'var(--jv-ok)' : 'var(--jv-ghost)' }}
+    >
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  );
+}
+
+function RollbackButton({
+  itemId,
+  isUser,
+  onRollback,
+}: {
+  itemId: string;
+  isUser: boolean;
+  onRollback: (itemId: string) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => {
+    if (!confirming) return;
+    const t = window.setTimeout(() => setConfirming(false), 3500);
+    return () => window.clearTimeout(t);
+  }, [confirming]);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (!confirming) {
+          sfx('select', 0.35);
+          setConfirming(true);
+          return;
+        }
+        sfx('denied', 0.45);
+        setConfirming(false);
+        onRollback(itemId);
+      }}
+      className="mt-1 cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors hover:bg-white/10 hover:text-[var(--jv-ink)]"
+      style={{ color: confirming ? '#fbbf24' : 'var(--jv-ghost)' }}
+      title={isUser ? 'Roll back from this prompt (restores text to composer)' : 'Roll back this response'}
+    >
+      {confirming ? 'Confirm?' : 'Rollback'}
+    </button>
+  );
+}
+
+function Row({
+  item,
+  prev,
+  compact,
+  onRollback,
+}: {
+  item: MessageItem;
+  prev: MessageItem | undefined;
+  compact: boolean;
+  onRollback?: (itemId: string) => void;
+}) {
   switch (item.kind) {
     case 'user':
       return (
-        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22 }} className="flex justify-end">
+        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22 }} className="flex flex-col items-end">
           <div
             className={`select-text whitespace-pre-wrap break-words ${compact ? 'max-w-[92%] px-3 py-2 text-[13.5px]' : 'max-w-[78%] px-4 py-2.5 text-[14.5px]'} leading-[1.55]`}
             style={{
@@ -174,15 +247,53 @@ function Row({ item, prev, compact }: { item: MessageItem; prev: MessageItem | u
               clipPath: 'polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px)',
             }}
           >
+            {item.attachments && item.attachments.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-2">
+                {item.attachments.map((att) =>
+                  att.previewUrl ? (
+                    <div
+                      key={att.id}
+                      className="relative h-16 w-16 overflow-hidden rounded border"
+                      style={{ borderColor: 'rgba(var(--accent-rgb),0.45)', background: '#0b0c10' }}
+                      title={att.name}
+                    >
+                      <img src={att.previewUrl} alt={att.name} className="h-full w-full object-cover" />
+                      {att.kind === 'video' && (
+                        <span className="absolute bottom-1 left-1 rounded bg-black/80 px-1 py-0.5 font-mono text-[8.5px] font-bold text-cyan-300">
+                          VID{att.frameCount ? ` · ${att.frameCount}f` : ''}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      key={att.id}
+                      className="inline-flex max-w-[210px] items-center gap-1.5 rounded border px-2 py-1 font-mono text-[11px]"
+                      style={{ borderColor: 'rgba(var(--accent-rgb),0.35)', background: 'rgba(6,12,20,0.75)', color: 'var(--jv-ink)' }}
+                      title={att.name}
+                    >
+                      <span className="truncate">{att.name}</span>
+                      <span className="shrink-0 text-[9.5px]" style={{ color: 'var(--jv-faint)' }}>{formatFileSize(att.size)}</span>
+                    </div>
+                  ),
+                )}
+              </div>
+            )}
             {item.text}
           </div>
+          {onRollback && <RollbackButton itemId={item.id} isUser onRollback={onRollback} />}
         </motion.div>
       );
     case 'jarvis':
       return (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }} className="relative min-w-0">
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }} className="select-text cursor-text relative min-w-0" style={{ userSelect: 'text', WebkitUserSelect: 'text' }}>
           <Markdown text={item.text} />
           {item.streaming && <span aria-hidden className="ml-0.5 inline-block h-[15px] w-[7px] translate-y-[2px] animate-pulse" style={{ background: ACCENT, boxShadow: '0 0 8px rgba(var(--accent-rgb),0.8)' }} />}
+          {!item.streaming && (item.text || onRollback) && (
+            <div className="flex items-center gap-2">
+              {item.text && <CopyButton text={item.text} />}
+              {onRollback && <RollbackButton itemId={item.id} isUser={false} onRollback={onRollback} />}
+            </div>
+          )}
         </motion.div>
       );
     case 'action':
@@ -220,7 +331,19 @@ function Row({ item, prev, compact }: { item: MessageItem; prev: MessageItem | u
   }
 }
 
-export function Thread({ conversation, busy, compact = false, gutter }: { conversation: Conversation; busy: boolean; compact?: boolean; gutter?: string }) {
+export function Thread({
+  conversation,
+  busy,
+  compact = false,
+  gutter,
+  onRollback,
+}: {
+  conversation: Conversation;
+  busy: boolean;
+  compact?: boolean;
+  gutter?: string;
+  onRollback?: (itemId: string) => void;
+}) {
   useMessages();
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -255,7 +378,7 @@ export function Thread({ conversation, busy, compact = false, gutter }: { conver
           const gap = compact ? '' : i === 0 ? '' : item.kind === 'action' && prev?.kind === 'action' ? 'mt-2.5' : item.kind === 'user' ? 'mt-8' : 'mt-4';
           return (
             <div key={item.id} className={gap}>
-              <Row item={item} prev={prev} compact={compact} />
+              <Row item={item} prev={prev} compact={compact} onRollback={onRollback} />
             </div>
           );
         })}
@@ -270,24 +393,38 @@ export function Thread({ conversation, busy, compact = false, gutter }: { conver
 // ── Writing to him ──────────────────────────────────────────────────────────
 
 export function Composer({
-  busy, onSend, onStop, compact = false, autoFocus = true, placeholder,
+  busy, onSend, onStop, compact = false, autoFocus = true, placeholder, restoreDraft,
 }: {
   busy: boolean;
-  onSend: (text: string) => void;
+  onSend: (text: string, payload?: ComposerSendPayload) => void;
   onStop: () => void;
   compact?: boolean;
   autoFocus?: boolean;
   placeholder?: string;
+  restoreDraft?: { seq: number; text: string } | null;
 }) {
   const assistant = useAssistant();
   const [text, setText] = useState('');
+  const [attachments, setAttachments] = useState<PreparedAttachment[]>([]);
+  const [attaching, setAttaching] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!restoreDraft) return;
+    setText(restoreDraft.text);
+    window.setTimeout(() => box.current?.focus(), 0);
+  }, [restoreDraft]);
 
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, compact ? 120 : 220)}px`;
+    const maxH = compact ? 120 : 220;
+    const minH = compact ? 34 : 44;
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, minH), maxH)}px`;
+    el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
   }, [text, compact]);
 
   useEffect(() => {
@@ -303,12 +440,34 @@ export function Composer({
     box.current?.focus();
   };
 
+  const handleAddFiles = async (files: FileList | File[] | null) => {
+    if (!files || files.length === 0) return;
+    setAttaching(true);
+    try {
+      const prepared = await prepareFilesForChat(files);
+      if (prepared.length > 0) {
+        setAttachments((prev) => [...prev, ...prepared].slice(0, 8));
+      }
+    } finally {
+      setAttaching(false);
+    }
+  };
+
   const submit = () => {
     const clean = text.trim();
-    if (!clean) return;
+    if (attaching || (!clean && attachments.length === 0)) return;
     sfx('select_confirm', 0.5);
-    onSend(expandSlashCommand(clean));
+    if (attachments.length > 0) {
+      const { promptText, images, summaryAttachments } = buildAttachmentPromptAndImages(
+        clean ? expandSlashCommand(clean) : '',
+        attachments,
+      );
+      onSend(promptText, { images, attachments: summaryAttachments });
+    } else {
+      onSend(expandSlashCommand(clean));
+    }
     setText('');
+    setAttachments([]);
     setSlashIdx(0);
   };
 
@@ -340,69 +499,173 @@ export function Composer({
         </div>
       )}
     <div
-      className="relative flex items-end gap-2"
+      onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        if (e.dataTransfer?.files?.length) void handleAddFiles(e.dataTransfer.files);
+      }}
+      className="relative flex flex-col gap-2"
       style={{
-        padding: compact ? '8px 8px 8px 12px' : '10px 10px 10px 16px',
-        background: 'rgba(0,0,0,0.45)',
-        boxShadow: 'inset 0 0 0 1px rgba(var(--accent-rgb),0.35), inset 0 0 22px -8px rgba(var(--accent-rgb),0.45)',
+        padding: compact ? '8px 8px 8px 10px' : '10px 10px 10px 14px',
+        background: dragOver ? 'rgba(var(--accent-rgb),0.12)' : 'rgba(0,0,0,0.45)',
+        boxShadow: dragOver
+          ? 'inset 0 0 0 1.5px rgba(var(--accent-rgb),0.85), inset 0 0 26px -6px rgba(var(--accent-rgb),0.55)'
+          : 'inset 0 0 0 1px rgba(var(--accent-rgb),0.35), inset 0 0 22px -8px rgba(var(--accent-rgb),0.45)',
         clipPath: 'polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px)',
         backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)',
       }}
     >
-      <textarea
-        ref={box}
-        rows={1}
-        value={text}
-        placeholder={placeholder ?? `Message ${assistant.name} (or type / for modes)`}
-        aria-label="Message Jarvis"
-        onChange={(e) => { setText(e.target.value); setSlashIdx(0); }}
-        onKeyDown={(e) => {
-          if (slashMatches.length > 0) {
-            if (e.key === 'ArrowDown') {
-              e.preventDefault();
-              setSlashIdx((i) => (i + 1) % slashMatches.length);
-              return;
-            }
-            if (e.key === 'ArrowUp') {
-              e.preventDefault();
-              setSlashIdx((i) => (i - 1 + slashMatches.length) % slashMatches.length);
-              return;
-            }
-            if (e.key === 'Tab') {
-              e.preventDefault();
-              pickSlash(slashMatches[slashIdx % slashMatches.length]!.cmd);
-              return;
-            }
-          }
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            if (slashMatches.length > 0 && text.trim() === '/') {
-              pickSlash(slashMatches[slashIdx % slashMatches.length]!.cmd);
-              return;
-            }
-            submit();
-          }
-        }}
-        className={`jv-scroll min-w-0 flex-1 resize-none bg-transparent outline-none placeholder:text-[var(--jv-ghost)] ${compact ? 'py-1 text-[13.5px]' : 'py-1.5 text-[14.5px]'} leading-[1.5]`}
-        style={{ color: 'var(--jv-ink)', caretColor: ACCENT }}
-      />
-      {busy && !text.trim() ? (
-        <button type="button" onClick={() => { sfx('denied', 0.5); onStop(); }} className="jv-btn sm danger shrink-0" aria-label="Stop this reply">
-          <span aria-hidden className="h-2.5 w-2.5" style={{ background: 'currentColor' }} />
-          Stop
-        </button>
-      ) : (
+      {(attachments.length > 0 || attaching) && (
+        <div className="flex flex-wrap items-center gap-2 pb-1">
+          {attachments.map((att) =>
+            att.previewUrl ? (
+              <div
+                key={att.id}
+                className="relative h-14 w-14 overflow-hidden rounded border"
+                style={{ borderColor: 'rgba(var(--accent-rgb),0.45)', background: '#0b0c10' }}
+                title={att.name}
+              >
+                <img src={att.previewUrl} alt={att.name} className="h-full w-full object-cover" />
+                {att.kind === 'video' && (
+                  <span className="absolute bottom-0.5 left-0.5 rounded bg-black/80 px-1 font-mono text-[8px] font-bold text-cyan-300">
+                    VID
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
+                  aria-label={`Remove ${att.name}`}
+                  className="absolute right-0.5 top-0.5 grid h-4 w-4 place-items-center rounded-full bg-black/80 text-[10px] text-rose-400 hover:text-rose-200"
+                >
+                  ×
+                </button>
+              </div>
+            ) : (
+              <div
+                key={att.id}
+                className="inline-flex max-w-[200px] items-center gap-1.5 rounded border px-2 py-1 font-mono text-[11px]"
+                style={{ borderColor: 'rgba(var(--accent-rgb),0.38)', background: 'rgba(10,18,30,0.9)', color: 'var(--jv-ink)' }}
+                title={att.name}
+              >
+                <span className="truncate">{att.name}</span>
+                <span className="shrink-0 text-[9.5px]" style={{ color: 'var(--jv-faint)' }}>{formatFileSize(att.size)}</span>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
+                  aria-label={`Remove ${att.name}`}
+                  className="ml-0.5 shrink-0 text-[12px] text-rose-400 hover:text-rose-200"
+                >
+                  ×
+                </button>
+              </div>
+            ),
+          )}
+          {attaching && (
+            <span className="font-mono text-[10.5px]" style={{ color: ACCENT }}>
+              Processing attachments...
+            </span>
+          )}
+        </div>
+      )}
+      <div className="flex items-end gap-2">
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) void handleAddFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
         <button
-          type="button" onClick={submit} disabled={!text.trim()}
-          className="jv-hex grid h-9 w-10 shrink-0 place-items-center transition-opacity disabled:opacity-30"
-          style={{ color: '#01131b', background: `linear-gradient(180deg, rgba(255,255,255,0.5), ${ACCENT} 60%)`, filter: 'drop-shadow(0 0 8px rgba(var(--accent-rgb),0.6))' }}
-          aria-label="Send"
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={attaching}
+          title="Attach images, videos, or files"
+          aria-label="Attach images, videos, or files"
+          className="grid h-8 w-8 shrink-0 place-items-center rounded border transition-colors hover:bg-white/10 disabled:opacity-40"
+          style={{ borderColor: 'rgba(var(--accent-rgb),0.28)', color: 'var(--jv-mist)' }}
         >
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
           </svg>
         </button>
-      )}
+        <textarea
+          ref={box}
+          rows={1}
+          value={text}
+          placeholder={placeholder ?? `Message ${assistant.name} (attach/paste images, videos, files, or / for modes)`}
+          aria-label="Message Jarvis"
+          onChange={(e) => { setText(e.target.value); setSlashIdx(0); }}
+          onPaste={(e) => {
+            const items = e.clipboardData?.items;
+            const pastedFiles: File[] = [];
+            if (items) {
+              for (let i = 0; i < items.length; i += 1) {
+                if (items[i]?.kind === 'file') {
+                  const f = items[i]!.getAsFile();
+                  if (f) pastedFiles.push(f);
+                }
+              }
+            }
+            if (pastedFiles.length === 0 && e.clipboardData?.files?.length) {
+              pastedFiles.push(...Array.from(e.clipboardData.files));
+            }
+            if (pastedFiles.length > 0) {
+              void handleAddFiles(pastedFiles);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (slashMatches.length > 0) {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setSlashIdx((i) => (i + 1) % slashMatches.length);
+                return;
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setSlashIdx((i) => (i - 1 + slashMatches.length) % slashMatches.length);
+                return;
+              }
+              if (e.key === 'Tab') {
+                e.preventDefault();
+                pickSlash(slashMatches[slashIdx % slashMatches.length]!.cmd);
+                return;
+              }
+            }
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              if (slashMatches.length > 0 && text.trim() === '/') {
+                pickSlash(slashMatches[slashIdx % slashMatches.length]!.cmd);
+                return;
+              }
+              submit();
+            }
+          }}
+          className={`jv-scroll min-w-0 flex-1 resize-none bg-transparent outline-none placeholder:text-[var(--jv-ghost)] ${compact ? 'py-1 text-[13.5px]' : 'py-1.5 text-[14.5px]'} leading-[1.5]`}
+          style={{ color: 'var(--jv-ink)', caretColor: ACCENT }}
+        />
+        {busy && !text.trim() && attachments.length === 0 ? (
+          <button type="button" onClick={() => { sfx('denied', 0.5); onStop(); }} className="jv-btn sm danger shrink-0" aria-label="Stop this reply">
+            <span aria-hidden className="h-2.5 w-2.5" style={{ background: 'currentColor' }} />
+            Stop
+          </button>
+        ) : (
+          <button
+            type="button" onClick={submit} disabled={attaching || (!text.trim() && attachments.length === 0)}
+            className="jv-hex grid h-9 w-10 shrink-0 place-items-center transition-opacity disabled:opacity-30"
+            style={{ color: '#01131b', background: `linear-gradient(180deg, rgba(255,255,255,0.5), ${ACCENT} 60%)`, filter: 'drop-shadow(0 0 8px rgba(var(--accent-rgb),0.6))' }}
+            aria-label="Send"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
+            </svg>
+          </button>
+        )}
+      </div>
     </div>
     </div>
   );

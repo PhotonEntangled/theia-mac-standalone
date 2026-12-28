@@ -1,7 +1,7 @@
 /**
- * Dual-Speed Obsidian-First Vault Memory (ALETHEIORAMA + tobi/qmd :8181)
+ * Dual-Speed Obsidian-First Vault Memory (THEIA-Vault + tobi/qmd :8181)
  *
- * - Strictly read-only outside ALETHEIORAMA/_theia-memory/
+ * - Strictly read-only outside THEIA-Vault/_theia-memory/
  * - Fast Path (Explicit): `saveFounderMemory()` (`memory_save` tool) with deterministic
  *   receipts, canonical YAML frontmatter, per-file mutex, and Syncthing-safe atomic writes
  *   under `_theia-memory/Memory/{Profile,Preferences,Projects/<slug>,Episodes/YYYY-MM}.md`.
@@ -48,7 +48,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-export const ALETHEIA_VAULT_DIR = resolveEnvVar('ALETHEIA_VAULT_DIR', '/srv/aletheia/vault/ALETHEIORAMA');
+export const ALETHEIA_VAULT_DIR = resolveEnvVar('ALETHEIA_VAULT_DIR', '/srv/aletheia/vault/THEIA-Vault');
 export const THEIA_MEMORY_DIR = path.join(ALETHEIA_VAULT_DIR, '_theia-memory');
 export const THEIA_CANONICAL_MEMORY_DIR = path.join(THEIA_MEMORY_DIR, 'Memory');
 export const THEIA_SESSIONS_DIR = path.join(THEIA_MEMORY_DIR, 'sessions');
@@ -147,7 +147,7 @@ function cleanSnippet(raw: string, maxLen = 280): string {
 function normalizeVaultRelPath(fileUri: string): string {
   return fileUri
     .replace(/^qmd:\/\/[^/]+\//i, '')
-    .replace(/^aletheiorama\//i, '')
+    .replace(/^THEIA-Vault\//i, '')
     .replace(/\\/g, '/')
     .replace(/^\/+/, '');
 }
@@ -256,7 +256,7 @@ export async function queryQmdHttp(
           name: 'query',
           arguments: {
             searches,
-            collections: ['aletheiorama'],
+            collections: ['THEIA-Vault'],
             intent: opts?.intent || `Vault recall for: ${q.slice(0, 120)}`,
             limit: opts?.publicOnly || opts?.readRoots ? Math.min(20, limit * 2) : limit,
             rerank: false,
@@ -307,7 +307,7 @@ async function runQmdCliFallback(searchQuery: string, limit: number): Promise<Va
   try {
     const { stdout } = await execFileAsync(
       'qmd',
-      ['search', q, '-c', 'aletheiorama', '-n', String(limit), '--format', 'json'],
+      ['search', q, '-c', 'THEIA-Vault', '-n', String(limit), '--format', 'json'],
       { env: qmdEnv(), timeout: 5000, maxBuffer: 512 * 1024 },
     );
     const parsed = JSON.parse(stdout || '[]');
@@ -479,7 +479,7 @@ export async function recallVaultContext(
     /(?:\bpapers?\b|\bdebby\b|\bpalamas\b|\borthodoxy\b|\btrinity\b|\bmodal\b)/i.test(normalizedQuery) &&
     fs.existsSync(path.join(vaultRoot, 'Papers', 'README.md'));
   const lines: string[] = [
-    '## Obsidian Vault Memory (ALETHEIORAMA)',
+    '## Obsidian Vault Memory (THEIA-Vault)',
     'Use this compact vault context when relevant and cite notes inline with `[[Note Title]]`. Never invent vault facts not present here.',
     ...(wantsPaperInventory
       ? ['Route tip: For Papers 1–11 titles, status, and targets, call `read_vault_note` on `Papers/README.md` first before broad `search_vault` sweeps.']
@@ -1230,7 +1230,7 @@ export async function distillSessionToVault(params: {
     .slice(0, 14000);
 
   const systemPrompt = [
-    'You distill a conversation between the Founder and Theia into an Obsidian-first memory note for ALETHEIORAMA/_theia-memory/sessions/.',
+    'You distill a conversation between the Founder and Theia into an Obsidian-first memory note for THEIA-Vault/_theia-memory/sessions/.',
     'Return ONLY valid JSON with exact keys:',
     '{',
     '  "title": "Concise descriptive title (4-8 words)",',

@@ -1,6 +1,9 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { resolveDesktopDir } from '@/app/lib/server/agent/policy';
+import { scratchFolder } from '@/app/lib/server/claude/runs';
+import { projectsRoot } from '@/app/lib/server/projects';
 
 /**
  * Finding the folder someone means when they name it out loud.
@@ -63,15 +66,25 @@ function roots(extra: string[]): Array<{ dir: string; depth: number }> {
   const home = os.homedir();
   const list: Array<{ dir: string; depth: number }> = [
     ...extra.map((dir) => ({ dir, depth: 2 })),
-    { dir: path.join(home, 'Desktop'), depth: 3 },
+    ...(process.platform === 'win32'
+      ? [
+          { dir: 'C:\\Projects', depth: 2 },
+          { dir: 'C:\\Projects\\Aletheia Nexus', depth: 2 },
+        ]
+      : []),
+    { dir: scratchFolder(), depth: 2 },
+    { dir: projectsRoot(), depth: 2 },
+    { dir: path.join(home, '.gemini', 'antigravity', 'scratch'), depth: 2 },
+    { dir: resolveDesktopDir(), depth: 3 },
     { dir: path.join(home, 'Documents'), depth: 3 },
     ...['Projects', 'projects', 'Developer', 'Code', 'code', 'dev', 'src', 'repos', 'GitHub', 'git', 'workspace', 'Sites', 'Downloads'].map((n) => ({ dir: path.join(home, n), depth: 2 })),
     { dir: home, depth: 1 },
   ];
   const seen = new Set<string>();
   return list.filter(({ dir }) => {
-    if (seen.has(dir)) return false;
-    seen.add(dir);
+    const normalized = path.resolve(dir).toLowerCase();
+    if (seen.has(normalized)) return false;
+    seen.add(normalized);
     try { return fs.statSync(dir).isDirectory(); } catch { return false; }
   });
 }
@@ -115,7 +128,18 @@ export function pickFolder(matches: FolderMatch[]): FolderMatch | null {
   if (exact.length === 1) return exact[0];
   if (exact.length > 1) {
     const code = exact.filter((m) => m.code);
-    return code.length === 1 ? code[0] : null;
+    if (code.length === 1) return code[0];
+    const pool = code.length > 1 ? code : exact;
+    const priorityPrefixes = [
+      ...(process.platform === 'win32' ? ['c:\\projects\\'] : []),
+      path.resolve(scratchFolder()).toLowerCase(),
+      path.resolve(projectsRoot()).toLowerCase(),
+    ];
+    for (const prefix of priorityPrefixes) {
+      const hit = pool.find((m) => path.resolve(m.path).toLowerCase().startsWith(prefix));
+      if (hit) return hit;
+    }
+    return [...pool].sort((a, b) => a.path.length - b.path.length)[0] ?? null;
   }
   // A near miss (one misheard word) is taken only when it is code and nothing else comes close.
   if (best.score >= 0.7 && best.code && (!next || best.score - next.score >= 0.12)) return best;

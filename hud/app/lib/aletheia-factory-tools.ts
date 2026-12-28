@@ -8,7 +8,7 @@ import type { JarvisFunction } from './functions';
 export type PodBusinessMode = 'dark-factory' | 'debby' | 'kurzgesagt' | 'nz-tradies';
 
 const DEBBY_POD_RE =
-  /\b(debby|paper\s*\d+|p\d{1,2}\b|fine[- ]tuning|theolog|philosoph|orthod|patristic|otc-\d+|apologet|cosmolog|design argument|palamas|maximus|trinity|research packet|aletheiorama)\b/i;
+  /\b(debby|paper\s*\d+|p\d{1,2}\b|fine[- ]tuning|theolog|philosoph|orthod|patristic|otc-\d+|apologet|cosmolog|design argument|palamas|maximus|trinity|research packet|THEIA-Vault)\b/i;
 const KURZGESAGT_POD_RE =
   /\b(kurzgesagt|youtube|short[- ]form|storyboard|animation|voiceover|manim|remotion|video script)\b/i;
 const NZ_TRADIES_POD_RE =
@@ -52,7 +52,8 @@ export const ALETHEIA_FACTORY_FUNCTIONS: JarvisFunction[] = [
         '"dispatch" creates & executes a worker task; "dispatch_pod" launches a multi-stage Specialist Pod (mode: dark-factory|debby|kurzgesagt|nz-tradies); ' +
         '"self_edit" opens a 7-stage gated Self-Edit run directly on aletheia-server; "abort" safely cancels a queued card or aborts an active run by taskId; ' +
         '"cancel" cancels a queued card; "clear_stale" safely deletes only terminal done/cancelled/failed rows (never queued or active work); "clear_comms" clears the Agent Comms notification feed. ' +
-        'CRITICAL: NEVER guess whether a pod worktree or plan.md exists from local Windows paths — pods live on Linux aletheia-server; ALWAYS call action="get_plan", "get_channel", and "comms" with the podId before claiming a pod is stuck or missing.',
+        'CRITICAL: NEVER guess whether a pod worktree or plan.md exists from local Windows paths — pods live on Linux aletheia-server; ALWAYS call action="get_plan", "get_channel", and "comms" with the podId before claiming a pod is stuck or missing. ' +
+        'NEVER dispatch a server-side pod to scrape a local logged-in Windows browser tab (like Zen Browser Discord); capture locally with `computer_use` and ingest via `/api/aletheia/research/discord` first, then dispatch a server pod on the ingested `THEIA-Vault/Sources/discord/` path.',
       parameters: {
         type: 'object',
         properties: {

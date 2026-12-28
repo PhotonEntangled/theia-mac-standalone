@@ -55,11 +55,51 @@ export async function POST(req: NextRequest) {
       title: body.title || 'Desktop Session Memory',
       text: body.text || '',
     };
+  } else if (action === 'rollback') {
+    targetPath = '/api/aletheia/talk/rollback';
+    payload = {
+      sessionKey: body.sessionKey || 'agent:main:main',
+      ...(typeof body.messageId === 'string' && body.messageId.trim() ? { messageId: body.messageId.trim() } : {}),
+      ...(typeof body.messageIndex === 'number' ? { messageIndex: body.messageIndex } : {}),
+      ...(typeof body.userMessageIndex === 'number' ? { userMessageIndex: body.userMessageIndex } : {}),
+    };
+  } else if (action === 'abort') {
+    targetPath = '/api/aletheia/talk/abort';
+    payload = { sessionKey: body.sessionKey || 'agent:main:main' };
+  } else if (action === 'handoff') {
+    targetPath = '/api/aletheia/talk/handoff';
+    payload = {
+      sourceSessionKey: body.sourceSessionKey || body.sessionKey,
+      targetSessionKey: body.targetSessionKey || 'agent:main:main',
+    };
   } else {
+    const rawImages = Array.isArray(body.images)
+      ? body.images.filter((u): u is string => typeof u === 'string' && u.startsWith('data:image/'))
+      : [];
+    const rawAttachments = Array.isArray(body.attachments) ? body.attachments : [];
+    const synthesizedAttachments =
+      rawAttachments.length > 0
+        ? rawAttachments
+        : rawImages.map((dataUrl, idx) => {
+            const mimeMatch = /^data:(image\/[a-z0-9.+-]+);/i.exec(dataUrl);
+            const mimeType = mimeMatch?.[1]?.toLowerCase() || 'image/jpeg';
+            const ext = mimeType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'jpg';
+            return {
+              name: `attached-image-${idx + 1}.${ext}`,
+              mimeType,
+              sizeBytes: dataUrl.length,
+              savedPath: 'inline-data-url',
+              imageDataUrl: dataUrl,
+            };
+          });
     payload = {
       message: body.message,
+      ...(synthesizedAttachments.length > 0 ? { attachments: synthesizedAttachments } : {}),
+      ...(rawImages.length > 0 ? { images: rawImages } : {}),
+      ...(typeof body.model === 'string' && body.model.trim() ? { model: body.model.trim() } : {}),
       mode: body.mode || 'auto',
       sessionKey: body.sessionKey || 'agent:main:main',
+      async: body.async !== false,
       stream: false,
     };
   }
@@ -70,7 +110,7 @@ export async function POST(req: NextRequest) {
       headers: authHeaders(true),
       body: JSON.stringify(payload),
       cache: 'no-store',
-      signal: AbortSignal.timeout(300_000),
+      signal: AbortSignal.timeout(600_000),
     });
     const data = await res.json().catch(() => ({ ok: false }));
     return NextResponse.json(data, { status: res.status });

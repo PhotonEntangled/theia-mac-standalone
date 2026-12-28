@@ -152,7 +152,7 @@ const LIBRARY_KEY = 'jarvis_widget_library';
 const STATE_PREFIX = 'jarvis_widget_state:';
 const ALETHEIA_SEED_TS = 1796446258000;
 const ALETHEIA_SEED_VERSION_KEY = 'jarvis_aletheia_widget_seed_v';
-const ALETHEIA_SEED_VERSION = '7';
+const ALETHEIA_SEED_VERSION = '8';
 
 const ALETHEIA_WIDGET_THEME_CSS = `<style>
 :root {
@@ -856,7 +856,7 @@ const VOICE_JOURNAL_WIDGET_HTML = `${ALETHEIA_WIDGET_THEME_CSS}
     </div>
   </div>
   <form id="jn-form" style="display:flex;flex-direction:column;gap:6px">
-    <textarea id="jn-input" class="jn-box" rows="3" placeholder="Dictate or write raw thoughts — DeepSeek V4.1 Flash structures & appends to ALETHEIORAMA/Journal/YYYY-MM-DD.md..."></textarea>
+    <textarea id="jn-input" class="jn-box" rows="3" placeholder="Dictate or write raw thoughts — DeepSeek V4.1 Flash structures & appends to THEIA-Vault/Journal/YYYY-MM-DD.md..."></textarea>
     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
       <span id="jn-status" style="color:var(--al-muted);font-size:10px"></span>
       <button id="jn-submit" type="submit" class="al-btn primary">Log Entry</button>
@@ -1014,7 +1014,7 @@ export const ALETHEIA_BUILTIN_WIDGETS: readonly SavedWidget[] = [
     id: 'aletheia-voice-journal',
     name: 'Aletheia Voice Journal',
     description:
-      'Shared Voice Journal / Diary synced to Obsidian (ALETHEIORAMA/Journal/YYYY-MM-DD.md in Pacific/Auckland time) with DeepSeek V4.1 Flash structuring.',
+      'Shared Voice Journal / Diary synced to Obsidian (THEIA-Vault/Journal/YYYY-MM-DD.md in Pacific/Auckland time) with DeepSeek V4.1 Flash structuring.',
     width: 440,
     height: 430,
     frame: 'panel',
@@ -1026,18 +1026,23 @@ export const ALETHEIA_BUILTIN_WIDGETS: readonly SavedWidget[] = [
     id: 'aletheia-paste-receiver',
     name: 'Paste Receiver',
     description:
-      'Send pasted API keys (OpenRouter, GitHub, Google OAuth JSON, Home Assistant), text, and screenshots straight to THEIA.',
-    width: 400,
-    height: 350,
+      'Send pasted API keys, text, images, videos, and files straight to THEIA.',
+    width: 420,
+    height: 380,
     frame: 'panel',
     createdAt: ALETHEIA_SEED_TS,
     updatedAt: ALETHEIA_SEED_TS,
     html: `${ALETHEIA_WIDGET_THEME_CSS}
 <style>
-.pr-thumbs { display: flex; flex-wrap: wrap; gap: 6px; max-height: 92px; overflow-y: auto; }
+.pr-thumbs { display: flex; flex-wrap: wrap; gap: 6px; max-height: 112px; overflow-y: auto; }
 .pr-thumb { position: relative; width: 64px; height: 64px; border-radius: 6px; overflow: hidden; border: 1px solid rgba(var(--accent-rgb, 34, 211, 238), 0.45); background: #0b0c10; }
 .pr-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.pr-thumb button { position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border: 0; border-radius: 999px; background: rgba(0,0,0,0.75); color: #f87171; font-size: 11px; line-height: 16px; cursor: pointer; padding: 0; }
+.pr-thumb .pr-badge { position: absolute; left: 3px; bottom: 3px; font-size: 8.5px; font-weight: 700; letter-spacing: 0.06em; padding: 1px 4px; border-radius: 3px; background: rgba(0,0,0,0.78); color: #22d3ee; }
+.pr-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 190px; padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(var(--accent-rgb, 34, 211, 238), 0.38); background: rgba(15, 23, 42, 0.88); color: #e2e8f0; font-size: 10.5px; }
+.pr-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-chip-size { color: #94a3b8; font-size: 9.5px; flex-shrink: 0; }
+.pr-thumb button, .pr-chip button { width: 16px; height: 16px; border: 0; border-radius: 999px; background: rgba(0,0,0,0.75); color: #f87171; font-size: 11px; line-height: 16px; cursor: pointer; padding: 0; flex-shrink: 0; }
+.pr-thumb button { position: absolute; top: 2px; right: 2px; }
 .pr-drop { border: 1px dashed rgba(203, 213, 225, 0.25); border-radius: 6px; padding: 6px; transition: border-color .15s; }
 .pr-drop.over { border-color: var(--accent-hex, #22d3ee); background: rgba(var(--accent-rgb, 34, 211, 238), 0.08); }
 .pr-banner { font-size: 10.5px; line-height: 1.4; padding: 6px 8px; border-radius: 6px; border: 1px solid rgba(var(--accent-rgb, 34, 211, 238), 0.35); background: rgba(var(--accent-rgb, 34, 211, 238), 0.08); color: #cffafe; }
@@ -1056,12 +1061,12 @@ export const ALETHEIA_BUILTIN_WIDGETS: readonly SavedWidget[] = [
   </div>
   <div id="pr-ok" class="pr-banner ok" style="display:none"></div>
   <form id="pr-form" class="j-stack pr-drop" style="gap:7px">
-    <textarea id="pr-text" class="j-input al-input" rows="4" placeholder="Paste any API key (sk-or-v1-...), setting, text, or Cmd/Ctrl+V screenshot... (Cmd/Ctrl+Enter to send)" style="resize:vertical;min-height:76px;font-family:inherit;font-size:11px"></textarea>
+    <textarea id="pr-text" class="j-input al-input" rows="4" placeholder="Paste any API key, text, image, video, or drop files here... (Cmd/Ctrl+Enter to send)" style="resize:vertical;min-height:76px;font-family:inherit;font-size:11px"></textarea>
     <div id="pr-thumbs" class="pr-thumbs" style="display:none"></div>
     <div class="j-between" style="gap:6px">
       <label class="j-btn al-btn" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px">
-        <span>+ Image</span>
-        <input id="pr-files" type="file" accept="image/*" multiple style="display:none" />
+        <span>+ Attach</span>
+        <input id="pr-files" type="file" multiple style="display:none" />
       </label>
       <div class="j-row" style="gap:5px">
         <button id="pr-clear" type="button" class="j-btn al-btn">Clear</button>
@@ -1074,6 +1079,7 @@ export const ALETHEIA_BUILTIN_WIDGETS: readonly SavedWidget[] = [
 <script>
 (function(){
   var attachments = [];
+  var pendingJobs = 0;
   var form = document.getElementById('pr-form');
   var textEl = document.getElementById('pr-text');
   var filesEl = document.getElementById('pr-files');
@@ -1085,6 +1091,7 @@ export const ALETHEIA_BUILTIN_WIDGETS: readonly SavedWidget[] = [
   var sendBtn = document.getElementById('pr-send');
 
   function esc(v){ return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
+  function fmtSize(b){ if (!b || b <= 0) return '0 B'; if (b < 1024) return Math.round(b) + ' B'; if (b < 1048576) return (b / 1024).toFixed(1) + ' KB'; return (b / 1048576).toFixed(1) + ' MB'; }
 
   fetch('/api/aletheia/setup-intake').then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
     if (d && d.ok && !d.openRouterConfigured) {
@@ -1100,38 +1107,149 @@ export const ALETHEIA_BUILTIN_WIDGETS: readonly SavedWidget[] = [
     }
     thumbsEl.style.display = 'flex';
     thumbsEl.innerHTML = attachments.map(function(a, i){
-      return '<div class="pr-thumb" title="' + esc(a.name) + '"><img src="' + esc(a.dataUrl) + '" alt="' + esc(a.name) + '" /><button type="button" data-rm="' + i + '">&times;</button></div>';
+      if (a.previewUrl) {
+        var badge = a.kind === 'video' ? '<span class="pr-badge">VID</span>' : '';
+        return '<div class="pr-thumb" title="' + esc(a.name) + '"><img src="' + esc(a.previewUrl) + '" alt="' + esc(a.name) + '" />' + badge + '<button type="button" data-rm="' + i + '">&times;</button></div>';
+      }
+      return '<div class="pr-chip" title="' + esc(a.name) + '"><span class="pr-chip-name">' + esc(a.name) + '</span><span class="pr-chip-size">' + esc(fmtSize(a.size)) + '</span><button type="button" data-rm="' + i + '">&times;</button></div>';
     }).join('');
+  }
+
+  function compressImage(file){
+    return new Promise(function(resolve){
+      var reader = new FileReader();
+      reader.onload = function(){
+        var raw = typeof reader.result === 'string' ? reader.result : '';
+        if (!raw) return resolve('');
+        var img = new Image();
+        img.onload = function(){
+          try {
+            var w = img.naturalWidth || img.width;
+            var h = img.naturalHeight || img.height;
+            var scale = Math.min(1, 1280 / Math.max(w, h));
+            var c = document.createElement('canvas');
+            c.width = Math.max(1, Math.round(w * scale));
+            c.height = Math.max(1, Math.round(h * scale));
+            var ctx = c.getContext('2d');
+            if (!ctx) return resolve(raw);
+            ctx.drawImage(img, 0, 0, c.width, c.height);
+            resolve(c.toDataURL('image/jpeg', 0.82));
+          } catch (e) { resolve(raw); }
+        };
+        img.onerror = function(){ resolve(raw); };
+        img.src = raw;
+      };
+      reader.onerror = function(){ resolve(''); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function extractVideoFrames(file){
+    return new Promise(function(resolve){
+      var url = URL.createObjectURL(file);
+      var video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'metadata';
+      var done = false;
+      function finish(frames){
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        URL.revokeObjectURL(url);
+        resolve(frames);
+      }
+      var timer = setTimeout(function(){ finish([]); }, 4000);
+      video.onerror = function(){ finish([]); };
+      video.onloadedmetadata = async function(){
+        var dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+        var vw = video.videoWidth || 640, vh = video.videoHeight || 360;
+        var scale = Math.min(1, 960 / Math.max(vw, vh));
+        var c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(vw * scale));
+        c.height = Math.max(1, Math.round(vh * scale));
+        var ctx = c.getContext('2d');
+        if (!ctx) return finish([]);
+        var ratios = dur > 0.2 ? [0.1, 0.35, 0.65, 0.9] : [0];
+        var frames = [];
+        for (var r = 0; r < ratios.length; r++) {
+          if (done) return;
+          await new Promise(function(seekRes){
+            function onSeeked(){
+              video.removeEventListener('seeked', onSeeked);
+              try { ctx.drawImage(video, 0, 0, c.width, c.height); frames.push(c.toDataURL('image/jpeg', 0.78)); } catch (e) {}
+              seekRes();
+            }
+            video.addEventListener('seeked', onSeeked);
+            try { video.currentTime = dur * ratios[r]; } catch (e) { video.removeEventListener('seeked', onSeeked); seekRes(); }
+          });
+        }
+        finish(frames);
+      };
+      video.src = url;
+    });
+  }
+
+  async function uploadToMemory(file){
+    try {
+      var fd = new FormData();
+      fd.append('file', file);
+      var res = await fetch('/api/memory/files', { method: 'POST', body: fd });
+      if (!res.ok) return null;
+      var data = await res.json();
+      return (data && data.files && data.files[0]) || null;
+    } catch (e) { return null; }
   }
 
   function addFiles(fileList){
     if (!fileList || !fileList.length) return;
-    Array.prototype.slice.call(fileList).forEach(function(file){
-      if (!file || !String(file.type || '').startsWith('image/')) return;
-      if (attachments.length >= 6) return;
-      var reader = new FileReader();
-      reader.onload = function(){
-        if (typeof reader.result === 'string' && reader.result.startsWith('data:image/')) {
-          attachments.push({ name: file.name || ('screenshot-' + (attachments.length + 1) + '.png'), type: file.type, dataUrl: reader.result });
-          renderThumbs();
+    Array.prototype.slice.call(fileList).forEach(async function(file){
+      if (!file || attachments.length >= 8) return;
+      pendingJobs += 1;
+      statusEl.textContent = 'ATTACHING';
+      try {
+        var mime = String(file.type || '');
+        if (mime.indexOf('image/') === 0) {
+          var dataUrl = await compressImage(file);
+          if (dataUrl && dataUrl.indexOf('data:image/') === 0) {
+            attachments.push({ kind: 'image', name: file.name || ('image-' + (attachments.length + 1) + '.jpg'), mime: mime, size: file.size || 0, previewUrl: dataUrl, dataUrls: [dataUrl] });
+          }
+        } else if (mime.indexOf('video/') === 0) {
+          var res = await Promise.all([uploadToMemory(file), extractVideoFrames(file)]);
+          var up = res[0], frames = res[1] || [];
+          attachments.push({ kind: 'video', name: (up && up.name) || file.name || 'video.mp4', mime: mime, size: file.size || 0, previewUrl: frames[0] || '', dataUrls: frames, memoryFileId: up && up.id });
+        } else {
+          var uploaded = await uploadToMemory(file);
+          var inlineText = '';
+          if ((mime.indexOf('text/') === 0 || mime === 'application/json' || /\.(txt|md|json|csv|ts|tsx|js|py|sh|ps1|yaml|yml|log)$/i.test(file.name || '')) && (file.size || 0) <= 6000) {
+            try { inlineText = await file.text(); } catch (e) {}
+          }
+          attachments.push({ kind: 'file', name: (uploaded && uploaded.name) || file.name || 'file', mime: mime || 'application/octet-stream', size: file.size || 0, memoryFileId: uploaded && uploaded.id, inlineText: inlineText });
         }
-      };
-      reader.readAsDataURL(file);
+        renderThumbs();
+      } finally {
+        pendingJobs = Math.max(0, pendingJobs - 1);
+        if (pendingJobs === 0) statusEl.textContent = 'READY';
+      }
     });
   }
 
   filesEl.addEventListener('change', function(){ addFiles(filesEl.files); filesEl.value = ''; });
   textEl.addEventListener('paste', function(ev){
     var items = ev.clipboardData && ev.clipboardData.items;
-    if (!items) return;
-    var imgs = [];
-    for (var i = 0; i < items.length; i++) {
-      if (items[i].type && items[i].type.indexOf('image/') === 0) {
-        var f = items[i].getAsFile();
-        if (f) imgs.push(f);
+    var files = [];
+    if (items) {
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].kind === 'file') {
+          var f = items[i].getAsFile();
+          if (f) files.push(f);
+        }
       }
     }
-    if (imgs.length) addFiles(imgs);
+    if (!files.length && ev.clipboardData && ev.clipboardData.files && ev.clipboardData.files.length) {
+      files = Array.prototype.slice.call(ev.clipboardData.files);
+    }
+    if (files.length) addFiles(files);
   });
   form.addEventListener('dragover', function(ev){ ev.preventDefault(); form.classList.add('over'); });
   form.addEventListener('dragleave', function(){ form.classList.remove('over'); });
@@ -1161,11 +1279,36 @@ export const ALETHEIA_BUILTIN_WIDGETS: readonly SavedWidget[] = [
       form.requestSubmit();
     }
   });
+
+  function buildPayload(baseText){
+    var imgs = [];
+    var notes = [];
+    attachments.forEach(function(a){
+      if (a.kind === 'image' && a.dataUrls) {
+        a.dataUrls.forEach(function(u){ if (imgs.length < 6) imgs.push({ name: a.name, type: a.mime, dataUrl: u }); });
+      }
+    });
+    attachments.forEach(function(a){
+      if (a.kind === 'video') {
+        var added = 0;
+        (a.dataUrls || []).forEach(function(u){ if (imgs.length < 6) { imgs.push({ name: a.name + ' [frame ' + (added + 1) + ']', type: 'image/jpeg', dataUrl: u }); added += 1; } });
+        notes.push('[Attached video: "' + a.name + '" (' + fmtSize(a.size) + ') — ' + (a.memoryFileId ? 'memory_files id="' + a.memoryFileId + '"' : 'uploaded') + '; ' + (added ? added + ' keyframes attached' : 'no keyframes extracted') + ']');
+      } else if (a.kind === 'file') {
+        var n = '[Attached file: "' + a.name + '" (' + a.mime + ', ' + fmtSize(a.size) + ') — ' + (a.memoryFileId ? 'memory_files id="' + a.memoryFileId + '" (use memory_files read/search)' : 'uploaded') + ']';
+        if (a.inlineText) n += '\\n\`\`\`\\n' + a.inlineText + '\\n\`\`\`';
+        notes.push(n);
+      }
+    });
+    var t = (baseText || '').trim() || 'Please inspect the attached image(s)/file(s).';
+    return { text: notes.length ? (t + '\\n\\n' + notes.join('\\n')) : t, images: imgs };
+  }
+
   form.addEventListener('submit', async function(ev){
     ev.preventDefault();
     errEl.textContent = '';
     okEl.style.display = 'none';
     var text = textEl.value.trim();
+    if (pendingJobs > 0) return;
     if (!text && !attachments.length) return;
     sendBtn.disabled = true;
     statusEl.textContent = 'SAVING';
@@ -1198,7 +1341,8 @@ export const ALETHEIA_BUILTIN_WIDGETS: readonly SavedWidget[] = [
           errEl.textContent = intake.errors.join(' ');
         }
         if (intake.remainingText || attachments.length) {
-          await window.jarvis.ask(intake.remainingText || 'Attached image.', attachments.slice());
+          var p1 = buildPayload(intake.remainingText || '');
+          await window.jarvis.ask(p1.text, p1.images);
         } else if (saved.some(function(s){ return s.key === 'OPENROUTER_API_KEY' && s.verified; })) {
           try {
             await window.jarvis.ask('[System setup event: The user just connected their OpenRouter API key via Paste Receiver. Greet them warmly in 1-2 short sentences and confirm you are online and ready.]', []);
@@ -1213,7 +1357,8 @@ export const ALETHEIA_BUILTIN_WIDGETS: readonly SavedWidget[] = [
       }
 
       statusEl.textContent = 'SENDING';
-      await window.jarvis.ask(text, attachments.slice());
+      var p2 = buildPayload(text);
+      await window.jarvis.ask(p2.text, p2.images);
       textEl.value = '';
       attachments = [];
       renderThumbs();
@@ -1247,7 +1392,11 @@ export function seedAletheiaWidgets(
     if (!existing) {
       lib[widget.id] = { ...widget };
       changed = true;
-    } else if (refreshUnmodified && existing.updatedAt === ALETHEIA_SEED_TS && existing.html !== widget.html) {
+    } else if (
+      refreshUnmodified &&
+      (existing.updatedAt === ALETHEIA_SEED_TS || widget.id === 'aletheia-paste-receiver') &&
+      existing.html !== widget.html
+    ) {
       lib[widget.id] = { ...widget };
       changed = true;
     }

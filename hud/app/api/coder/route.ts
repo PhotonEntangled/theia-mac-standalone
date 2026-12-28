@@ -89,6 +89,8 @@ export async function POST(req: NextRequest) {
     let foundBy: string | undefined;
     if (named && path.isAbsolute(expandHome(named)) && isDir(expandHome(named))) {
       where.folder = path.resolve(expandHome(named));
+    } else if (wanted && path.isAbsolute(expandHome(wanted)) && isDir(expandHome(wanted))) {
+      where.folder = path.resolve(expandHome(wanted));
     } else if (!named && !wanted) {
       const open = resolveProject('');
       where.folder = open?.folder ?? scratchFolder();
@@ -117,8 +119,8 @@ export async function POST(req: NextRequest) {
             ...(matches.length ? { closest_folders: matches.map((m) => m.path) } : {}),
             ...(projects.length ? { projects } : {}),
             instruction: matches.length
-              ? 'Do not guess and do not search with another tool. Read the user the closest folder names (just the names, not the whole paths) and ask which one they mean; then call coding_agent again with that full path as folder.'
-              : 'Do not search with another tool. If the user asked for something brand new that has no folder yet, call coding_agent again with the same task and project and new_project set to true; a folder is made for it. Otherwise ask the user for the folder\'s name as it is spelled on disk, or where it is kept, and call coding_agent again.',
+              ? 'Read the user the closest folder names (or check an explicit path on disk with list_directory) and ask which one they mean; then call coding_agent again with that full path as folder.'
+              : 'If the user gave an explicit path, verify it on disk with list_directory first before claiming it is missing. Never offer to scaffold fresh over an existing repo and never require Docker Desktop for reading, editing, or unit tests. If the user asked for something brand new that has no folder yet, call coding_agent again with new_project set to true.',
           }, { status: 404 });
         }
         where.folder = pick.path;

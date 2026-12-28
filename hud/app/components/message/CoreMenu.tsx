@@ -192,13 +192,13 @@ export function QuickMessage() {
   const busy = isBusy(id);
   const started = !!conversation && conversation.items.length > 0;
 
-  const sendText = (text: string) => {
+  const sendText = (text: string, payload?: import('../../lib/multimodalFormat').ComposerSendPayload) => {
     let c = conversation;
     if (!c) {
       c = createConversation();
       setId(c.id);
     }
-    send(c.id, text);
+    send(c.id, text, payload);
   };
 
   return (

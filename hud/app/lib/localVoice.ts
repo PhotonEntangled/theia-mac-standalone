@@ -157,6 +157,13 @@ export interface LocalVoiceOptions {
    * (A68). Counts only. Not called when the reply carried no usage.
    */
   onUsage?: (usage: VoiceUsage) => void;
+  /** Fires whenever the JEV turn-gate buffer enters, updates, or clears a held thought. */
+  onTurnGateChange?: (state: VoiceTurnGateState) => void;
+  /** Fires when ambient/background speech is filtered out before entering chat history. */
+  onAmbientIgnored?: (text: string, reason: string) => void;
+  turnGateEnabled?: boolean;
+  turnGateBackchannelEnabled?: boolean;
+  turnGateBackchannelMs?: number;
 }
 
 interface Reply {
@@ -191,10 +198,24 @@ import { VoiceReplyError, toVoiceFailure, voiceFailureKind, voiceFailureLine, ty
 import { HelperHealth, LocalVoiceHelperError, detectorNotice, type HelperPath } from './voiceSwitch';
 import { replyFormNotice, shrinkFinishedResults } from './voiceHistory';
 import { outOfRounds, outOfRoundsLine } from './roundBudget';
+import {
+  isProviderStreamFault,
+  isUnfulfilledActionClaim,
+  parseToolArgumentsSafe,
+  shouldPreserveToolResults,
+} from './voiceGuard';
+import {
+  VoiceTurnBuffer,
+  evaluateTurnGate,
+  hasExplicitWakeWord,
+  isFlushCommand,
+  isScratchCommand,
+  type VoiceTurnGateState,
+} from './voiceTurnGate';
 
 const MAX_TOOL_RESULT_CHARS = 24_000;
 const KEEP_MESSAGES = 60;
-const KEEP_IMAGES = 2;
+const KEEP_IMAGES = 4;
 
 // ───────────────────────────── sentence cutting ─────────────────────────────
 
@@ -351,6 +372,7 @@ export class LocalVoiceSession {
   /** The request form the last answer said it was sent in, "lean" or "plain …" (A72). */
   private replyForm: string | null = null;
   private spoke = false;
+  private readonly turnBuffer: VoiceTurnBuffer;
 
   constructor(options: LocalVoiceOptions) {
     this.options = options;
@@ -358,6 +380,16 @@ export class LocalVoiceSession {
     this.muted = Boolean(options.startMuted);
     this.messages.push({ role: 'system', content: options.instructions });
     if (options.priorConversation) this.messages.push({ role: 'system', content: options.priorConversation });
+    this.turnBuffer = new VoiceTurnBuffer({
+      backchannelEnabled: options.turnGateBackchannelEnabled ?? true,
+      backchannelMs: options.turnGateBackchannelMs,
+      onChange: (state) => this.options.onTurnGateChange?.(state),
+      onBackchannel: () => {
+        if (this.status === 'connected' && !this.busy()) {
+          void this.post('/play-cue', {});
+        }
+      },
+    });
   }
 
   // ── the handle the rest of Jarvis uses ──
@@ -425,10 +457,18 @@ export class LocalVoiceSession {
   }
 
   /** Something for Jarvis to answer that was not spoken: a prompt, a tool's outcome. */
-  sendUserMessage(text: string): void {
+  sendUserMessage(text: string, opts?: { mode?: 'text' | 'voice'; images?: string[] }): void {
     const trimmed = text.trim();
-    if (!trimmed || this.status === 'disconnected') return;
-    this.enqueue({ role: 'user', content: trimmed }, false);
+    const images = (opts?.images ?? []).filter((u) => typeof u === 'string' && u.startsWith('data:image/'));
+    if ((!trimmed && images.length === 0) || this.status === 'disconnected') return;
+    const content: ChatMessage['content'] =
+      images.length > 0
+        ? [
+            { type: 'text', text: trimmed || 'Please inspect the attached image(s).' },
+            ...images.map((url): ContentPart => ({ type: 'image_url', image_url: { url } })),
+          ]
+        : trimmed;
+    this.enqueue({ role: 'user', content }, false, null, opts?.mode ?? 'voice');
   }
 
   /** Something Jarvis should know but not answer. */
@@ -453,6 +493,28 @@ export class LocalVoiceSession {
   /** What he is doing right now, for the screen (A114). Reads state only; nothing is sent. */
   signals(): { playing: boolean; replying: boolean } {
     return { playing: this.isPlaying(), replying: this.reply !== null };
+  }
+
+  /** Whether the JEV turn-gate is currently holding an unfinished user thought. */
+  isHoldingThought(): boolean {
+    return this.turnBuffer.isHolding();
+  }
+
+  /** Sends any held thought immediately to the assistant. */
+  sendHeldThought(): void {
+    const combined = this.turnBuffer.flushWith('');
+    if (combined) this.submitHeardText(combined, null);
+  }
+
+  /** Discards any held thought without sending it. */
+  clearHeldThought(): void {
+    this.turnBuffer.clear();
+  }
+
+  /** Rescues a previously ignored ambient utterance and sends it as a real turn. */
+  rescueIgnoredUtterance(text: string): void {
+    const clean = text.trim();
+    if (clean) this.submitHeardText(clean, null);
   }
 
   /** Whether the helper has voiced anything in this call: a call that never spoke was not a working one (A71). */
@@ -583,6 +645,7 @@ export class LocalVoiceSession {
     if (this.stopped) return;
     this.stopped = true;
     this.status = 'disconnected';
+    this.turnBuffer.destroy();
     this.interrupt(false);
     this.eventsAbort?.abort();
     try { navigator.mediaDevices.removeEventListener('devicechange', this.onDeviceChange); } catch { /* nothing to undo */ }
@@ -734,19 +797,16 @@ export class LocalVoiceSession {
           text = `${this.carry} ${text}`;
           this.carry = '';
         }
-        this.options.onTranscript('user', text);
-        // Anything still running is over: the person has said something new.
-        this.interrupt(false);
-        const scripted = this.options.shortcut?.(text) ?? null;
-        if (scripted !== null) {
-          // Kept in the history so he knows what was said, without a reply of his own.
-          this.pending.push(
-            { role: 'user', content: text },
-            { role: 'assistant', content: scripted || '(Done, without speaking.)' },
-          );
+        if (this.options.turnGateEnabled === false) {
+          this.submitHeardText(text, event);
           return;
         }
-        this.enqueue({ role: 'user', content: text }, true, turnHeard(event, performance.now()));
+        void this.routeHeardThroughTurnGate(text, event);
+        return;
+      }
+      case 'cue_audio': {
+        if (this.busy()) return;
+        this.play(-1, 0, String(event.pcm ?? ''), Number(event.sr) || 24000);
         return;
       }
       case 'audio': {
@@ -808,6 +868,81 @@ export class LocalVoiceSession {
       default:
         return;
     }
+  }
+
+  private async routeHeardThroughTurnGate(text: string, event: Record<string, unknown>): Promise<void> {
+    if (this.turnBuffer.isHolding()) {
+      if (isScratchCommand(text)) {
+        this.turnBuffer.clear();
+        return;
+      }
+      if (isFlushCommand(text)) {
+        const combined = this.turnBuffer.flushWith('');
+        if (combined) this.submitHeardText(combined, event);
+        return;
+      }
+    }
+
+    const recentTurns = this.messages
+      .filter((m): m is { role: 'user' | 'assistant'; content: string } =>
+        (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string',
+      )
+      .slice(-3)
+      .map((m) => ({ role: m.role, text: m.content }));
+
+    const rmsNum = Number(event.rms_db);
+    const speechNum = Number(event.speech_ms);
+    const simNum = Number(event.speaker_similarity);
+    const pauseNum = Number(event.waited_ms);
+
+    const outcome = await evaluateTurnGate({
+      transcript: text,
+      pendingDraft: this.turnBuffer.getDraft() || undefined,
+      recentTurns,
+      pauseMs: Number.isFinite(pauseNum) && pauseNum > 0 ? pauseNum : undefined,
+      rmsDb: Number.isFinite(rmsNum) ? rmsNum : undefined,
+      speechMs: Number.isFinite(speechNum) && speechNum > 0 ? speechNum : undefined,
+      speakerSimilarity: Number.isFinite(simNum) ? simNum : undefined,
+      explicitWakeWord: hasExplicitWakeWord(text),
+    });
+
+    if (this.stopped || this.status !== 'connected') return;
+
+    if (outcome.decision === 'ignore_ambient') {
+      this.turnBuffer.recordIgnored(text, outcome.reason);
+      this.options.onAmbientIgnored?.(text, outcome.reason);
+      return;
+    }
+    if (outcome.decision === 'hold_thought') {
+      this.turnBuffer.appendHold(text, false);
+      return;
+    }
+    if (outcome.decision === 'backchannel_wait') {
+      this.turnBuffer.appendHold(text, true);
+      return;
+    }
+    const combined = this.turnBuffer.flushWith(text);
+    if (combined) this.submitHeardText(combined, event);
+  }
+
+  private submitHeardText(text: string, event: Record<string, unknown> | null): void {
+    this.options.onTranscript('user', text);
+    // Anything still running is over: the person has said something new.
+    this.interrupt(false);
+    const scripted = this.options.shortcut?.(text) ?? null;
+    if (scripted !== null) {
+      // Kept in the history so he knows what was said, without a reply of his own.
+      this.pending.push(
+        { role: 'user', content: text },
+        { role: 'assistant', content: scripted || '(Done, without speaking.)' },
+      );
+      return;
+    }
+    this.enqueue(
+      { role: 'user', content: text },
+      true,
+      event ? turnHeard(event, performance.now()) : null,
+    );
   }
 
   // ── playback ──
@@ -902,9 +1037,14 @@ export class LocalVoiceSession {
   }
 
   /** Replies run one after another. Speech cuts the line by interrupting first. */
-  private enqueue(message: ChatMessage | null, fromSpeech: boolean, timing: TurnInProgress | null = null): void {
+  private enqueue(
+    message: ChatMessage | null,
+    fromSpeech: boolean,
+    timing: TurnInProgress | null = null,
+    mode: 'text' | 'voice' = 'voice',
+  ): void {
     this.chain = this.chain
-      .then(() => (this.status === 'connected' ? this.run(message, fromSpeech, timing) : undefined))
+      .then(() => (this.status === 'connected' ? this.run(message, fromSpeech, timing, mode) : undefined))
       .catch((err) => {
         console.error('[local-voice] A reply failed:', err);
       });
@@ -930,7 +1070,12 @@ export class LocalVoiceSession {
     if (start < rest.length) this.messages = [system, ...rest.slice(start)];
   }
 
-  private async run(message: ChatMessage | null, fromSpeech: boolean, timing: TurnInProgress | null = null): Promise<void> {
+  private async run(
+    message: ChatMessage | null,
+    fromSpeech: boolean,
+    timing: TurnInProgress | null = null,
+    mode: 'text' | 'voice' = 'voice',
+  ): Promise<void> {
     this.trimHistory();
     const reply = this.newReply(fromSpeech);
     reply.timing = timing;
@@ -941,6 +1086,9 @@ export class LocalVoiceSession {
       reply.userIndex = this.messages.length - 1;
     }
     let answered = false;
+    let lastFinishReason: string | null = null;
+    let recoveryNudges = 0;
+    let speedOverride: 'reasoning' | 'fallback' | undefined = undefined;
     try {
       // What is on screen and what he remembers about this, for this reply only.
       this.liveNote = '';
@@ -967,8 +1115,31 @@ export class LocalVoiceSession {
         reply.assistantIndex = null;
         this.flushPending();
 
-        const { text, toolCalls } = await this.think(reply);
+        const { text, toolCalls, finishReason, model, tier, jevChoice } = await this.think(reply, { mode, speedOverride });
+        lastFinishReason = finishReason;
         if (reply.cancelled) return;
+
+        if (round === 0 && (jevChoice || tier === 'deep' || tier === 'value')) {
+          this.options.onNotice?.(
+            jevChoice ? `Routed via JEV (${jevChoice}) -> ${model ?? tier ?? 'auto'}` : `Routed to ${tier} (${model ?? 'auto'})`,
+          );
+        }
+
+        if (toolCalls.length === 0 && isProviderStreamFault(finishReason, text, 0)) {
+          this.options.onNotice?.(
+            `Upstream stream fault on ${model ?? 'model'} (finish_reason=${finishReason ?? 'empty'}) — ${recoveryNudges < 1 ? 'retrying once on fallback model (xiaomi/mimo-v2.6-pro) with tool results preserved' : 'stopping after fallback'}.`,
+          );
+          if (recoveryNudges < 1) {
+            recoveryNudges += 1;
+            speedOverride = 'fallback';
+            continue;
+          }
+          const line = 'The upstream model dropped the stream twice — tool results are preserved; try again or switch model tier.';
+          this.say(reply, line);
+          this.options.onTranscript('jarvis', line);
+          answered = false;
+          break;
+        }
 
         this.messages.push({
           role: 'assistant',
@@ -981,7 +1152,35 @@ export class LocalVoiceSession {
           this.options.onTranscript('jarvis', text);
         }
         if (toolCalls.length === 0) {
-          answered = true;
+          if (finishReason === 'length') {
+            this.options.onNotice?.(
+              `Reply hit output token cap on ${model ?? 'model'} (finish_reason=length) before finishing; ${recoveryNudges < 1 ? 'retrying on deep tier with tool results preserved' : 'stopping to avoid loop'}.`,
+            );
+            if (recoveryNudges < 1) {
+              recoveryNudges += 1;
+              speedOverride = 'reasoning';
+              this.messages.push({
+                role: 'system',
+                content:
+                  'Your previous reply was truncated at the output token limit before completing any tool call. Execute the required tool call immediately without narrating, or keep the written output concise.',
+              });
+              continue;
+            }
+            answered = false;
+            break;
+          }
+          if (isUnfulfilledActionClaim(text) && recoveryNudges < 1 && (reply.toolsRan || mode === 'text')) {
+            this.options.onNotice?.('Model narrated an action without calling a tool — nudging once to execute or report a blocker.');
+            recoveryNudges += 1;
+            speedOverride = 'reasoning';
+            this.messages.push({
+              role: 'system',
+              content:
+                'You claimed in text that you are performing an action, but you emitted zero tool calls. Invoke the required tool now, or state plainly what is blocking you.',
+            });
+            continue;
+          }
+          answered = !shouldPreserveToolResults(lastFinishReason);
           break;
         }
 
@@ -994,12 +1193,16 @@ export class LocalVoiceSession {
           if (reply.cancelled) {
             result = { error: 'Not run: the user interrupted.' };
           } else {
-            let args: Record<string, unknown> = {};
-            try { args = JSON.parse(call.function.arguments || '{}') as Record<string, unknown>; } catch { /* no arguments */ }
-            try {
-              result = await this.options.runTool(call.function.name, args);
-            } catch (err) {
-              result = { error: err instanceof Error ? err.message : String(err) };
+            const parsedArgs = parseToolArgumentsSafe(call.function.arguments || '{}');
+            if (!parsedArgs.ok) {
+              this.options.onNotice?.(`Tool ${call.function.name} had invalid/truncated JSON arguments — returning parse error for retry.`);
+              result = { error: parsedArgs.error };
+            } else {
+              try {
+                result = await this.options.runTool(call.function.name, parsedArgs.args);
+              } catch (err) {
+                result = { error: err instanceof Error ? err.message : String(err) };
+              }
             }
           }
           const { imageBase64, ...rest } = (result && typeof result === 'object' && !Array.isArray(result)
@@ -1046,11 +1249,22 @@ export class LocalVoiceSession {
   }
 
   /** One streamed completion. Speaks sentences as they complete; returns the whole turn. */
-  private async think(reply: Reply): Promise<{ text: string; toolCalls: ToolCall[] }> {
+  private async think(
+    reply: Reply,
+    opts?: { mode?: 'text' | 'voice'; speedOverride?: 'auto' | 'swift' | 'value' | 'reasoning' | 'fallback' },
+  ): Promise<{
+    text: string;
+    toolCalls: ToolCall[];
+    finishReason: string | null;
+    model: string | null;
+    tier: string | null;
+    jevChoice: string | null;
+  }> {
     const tools = this.options.getTools().map((tool) => ({
       type: 'function' as const,
       function: { name: tool.name, description: tool.description, parameters: tool.parameters },
     }));
+    const speed = opts?.speedOverride ?? (this.options.speed ? this.options.speed : this.options.swift ? 'swift' : undefined);
     let res: Response;
     try {
       res = await fetch('/api/voice/chat', {
@@ -1059,12 +1273,13 @@ export class LocalVoiceSession {
         body: JSON.stringify({
           messages: this.wire(),
           tools,
-          ...(this.options.speed ? { speed: this.options.speed } : this.options.swift ? { speed: 'swift' } : {}),
+          ...(opts?.mode === 'text' ? { mode: 'text' } : {}),
+          ...(speed ? { speed } : {}),
         }),
         signal: reply.abort.signal,
       });
     } catch (err) {
-      if (reply.cancelled) return { text: '', toolCalls: [] };
+      if (reply.cancelled) return { text: '', toolCalls: [], finishReason: null, model: null, tier: null, jevChoice: null };
       // Nothing came back: the app's own server could not be reached.
       throw new VoiceReplyError(err instanceof Error ? err.message : String(err), 0);
     }
@@ -1073,6 +1288,9 @@ export class LocalVoiceSession {
       const told = detail && typeof detail.error === 'string' ? detail.error : null;
       throw new VoiceReplyError(told ?? `Jarvis could not think of a reply (HTTP ${res.status}).`, res.status, detail);
     }
+    const model = res.headers.get('X-Aletheia-Model');
+    const tier = res.headers.get('X-Aletheia-Tier');
+    const jevChoice = res.headers.get('X-Aletheia-Jev-Choice');
     // One Trace line when replies leave the cheaper lean form, and when they return (A72).
     const form = res.headers.get('X-Jarvis-Reply-Form');
     const formNotice = replyFormNotice(this.replyForm, form);
@@ -1082,6 +1300,7 @@ export class LocalVoiceSession {
     const splitter = new Splitter();
     const calls: ToolCall[] = [];
     let text = '';
+    let finishReason: string | null = null;
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -1100,6 +1319,7 @@ export class LocalVoiceSession {
           if (!data || data === '[DONE]') continue;
           let chunk: {
             choices?: Array<{
+              finish_reason?: string | null;
               delta?: {
                 content?: string | null;
                 tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>;
@@ -1115,7 +1335,11 @@ export class LocalVoiceSession {
             if (used) this.options.onUsage?.(used);
           }
           if (chunk.error?.message) throw new VoiceReplyError(chunk.error.message, 200);
-          const delta = chunk.choices?.[0]?.delta;
+          const choice = chunk.choices?.[0];
+          if (typeof choice?.finish_reason === 'string' && choice.finish_reason.trim()) {
+            finishReason = choice.finish_reason.trim();
+          }
+          const delta = choice?.delta;
           if (!delta) continue;
           if (delta.content) {
             if (reply.timing) turnFirstText(reply.timing, performance.now());
@@ -1132,13 +1356,20 @@ export class LocalVoiceSession {
         }
       }
     } catch (err) {
-      if (reply.cancelled) return { text: '', toolCalls: [] };
+      if (reply.cancelled) return { text: '', toolCalls: [], finishReason: null, model, tier, jevChoice };
       if (err instanceof VoiceReplyError) throw err;
       // The reply stopped arriving part-way through.
       throw new VoiceReplyError(err instanceof Error ? err.message : String(err), 0);
     }
     for (const piece of splitter.flush()) this.say(reply, piece);
-    return { text: text.trim(), toolCalls: calls.filter((call) => call && call.id && call.function.name) };
+    return {
+      text: text.trim(),
+      toolCalls: calls.filter((call) => call && call.id && call.function.name),
+      finishReason,
+      model,
+      tier,
+      jevChoice,
+    };
   }
 
   /**

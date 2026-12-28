@@ -155,7 +155,7 @@ export function ArticleReaderPane({
             <div className="mb-2 flex flex-wrap items-center gap-2 font-mono text-[0.68rem] uppercase tracking-[0.12em] text-[#94a3b8]">
               {vaultPath ? (
                 <span className="rounded border border-[#dc2626]/35 bg-[#dc2626]/12 px-2 py-0.5 text-[#fca5a5]">
-                  ALETHEIORAMA · READ-ONLY
+                  THEIA-Vault · READ-ONLY
                 </span>
               ) : siteName ? (
                 <span>{siteName}</span>

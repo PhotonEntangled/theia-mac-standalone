@@ -838,7 +838,7 @@ export function ResearchStage({
                     type="text"
                     value={pickerQuery}
                     onChange={(e) => setPickerQuery(e.target.value)}
-                    placeholder="Filter ALETHEIORAMA notes…"
+                    placeholder="Filter THEIA-Vault notes…"
                     autoFocus
                     className="w-full bg-transparent text-[0.8rem] text-[#f1f5f9] placeholder:text-[#64748b] focus:outline-none"
                   />
@@ -915,7 +915,7 @@ export function ResearchStage({
 
         <div className="flex shrink-0 items-center gap-2">
           <span
-            title="Strictly read-only view of ALETHEIORAMA"
+            title="Strictly read-only view of THEIA-Vault"
             className="hidden items-center gap-1 rounded-md border border-border bg-[#111216] px-2 py-1 font-mono text-[0.66rem] text-[#94a3b8] sm:inline-flex"
           >
             <Lock className="h-2.5 w-2.5 text-[#94a3b8]" />
@@ -1037,7 +1037,7 @@ export function ResearchStage({
             </div>
             <h2 className="text-[1rem] font-semibold text-[#f1f5f9]">Research Stage</h2>
             <p className="mt-1 max-w-sm text-[0.84rem] text-[#94a3b8]">
-              Pick a note from ALETHEIORAMA above, or ask Theia to open a paper, highlight a passage, or render a diagram.
+              Pick a note from THEIA-Vault above, or ask Theia to open a paper, highlight a passage, or render a diagram.
             </p>
           </div>
         )}

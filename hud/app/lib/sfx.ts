@@ -211,7 +211,7 @@ const COMMAND_KIND: Record<string, CommandKind> = {
   search_email: 'lookup', read_email: 'lookup', find_applications: 'lookup', find_datasheet: 'lookup',
   web_search: 'lookup', briefing: 'lookup',
   // Longer jobs Jarvis works through
-  computer_use: 'task', jarvis_execute_task: 'task', claude_agent: 'task', coding_agent: 'task', cad_agent: 'task', run_shell_command: 'task',
+  computer_use: 'task', jarvis_execute_task: 'task', coding_agent: 'task', cad_agent: 'task', run_shell_command: 'task',
   compose_writing: 'task', run_skill: 'task', app_skill: 'task', run_automation: 'task',
   // Has its own sound (lock screen / hang-up)
   lock_interface: 'silent', jarvis_disconnect: 'silent',

@@ -28,7 +28,7 @@ describe('Aletheia Shared To-Do List & Voice Journal', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aletheia-todo-journal-'));
     todosPath = path.join(tmpDir, 'todos.json');
     journalIndexPath = path.join(tmpDir, 'journal-index.json');
-    vaultDir = path.join(tmpDir, 'ALETHEIORAMA');
+    vaultDir = path.join(tmpDir, 'THEIA-Vault');
     fs.mkdirSync(vaultDir, { recursive: true });
     // Seed an existing unrelated vault note to verify strictly additive invariant
     fs.writeFileSync(path.join(vaultDir, 'Existing Note.md'), 'DO NOT TOUCH\n', 'utf8');

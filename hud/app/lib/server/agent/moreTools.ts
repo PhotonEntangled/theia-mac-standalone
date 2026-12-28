@@ -1,3 +1,4 @@
+import { execFile, spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { searchWeb } from '@/app/lib/server/webSearch';
@@ -5,6 +6,30 @@ import { runCommand, runPowerShell } from '@/app/lib/server/installedApps';
 import { executeWithSkills } from '@/app/lib/server/skillsEngine/engine';
 import { pageForModel, safeFetch } from '@/app/lib/server/webFetch';
 import { isNetworkError, isRetryableFetchStatus, retryOnce } from '@/app/lib/server/retryOnce';
+import {
+  civitaiGetCollection,
+  civitaiGetCollectionItems,
+  civitaiGetMe,
+  civitaiGetModel,
+  civitaiListCollections,
+  civitaiListFavorites,
+  civitaiListMyCollections,
+} from '@/app/lib/server/integrations/civitai';
+import {
+  runpodCreatePod,
+  runpodGetPod,
+  runpodListGpuTypes,
+  runpodListPods,
+  runpodPodAction,
+  runpodServerlessRun,
+  runpodServerlessStatus,
+} from '@/app/lib/server/integrations/runpod';
+import {
+  callApiConnector,
+  getApiConnector,
+  listApiConnectors,
+  registerApiConnector,
+} from '@/app/lib/server/integrations/apiConnectors';
 import { resolveUserPath, screenPath } from './policy';
 import { appleScriptError } from './appleScriptHint';
 import type { JarvisTool, Platform, ToolResult } from './types';
@@ -446,4 +471,627 @@ const desktopAction: JarvisTool = {
   },
 };
 
-export const MORE_TOOLS: JarvisTool[] = [readFile, listDirectory, writeFile, webSearch, fetchUrl, runAppleScript, listWindows, desktopAction];
+const copyToClipboard: JarvisTool = {
+  name: 'copy_to_clipboard',
+  description:
+    'Copy UTF-8 text (including multi-line prompts, quotes, and code) directly to the system clipboard over stdin without shell quoting.',
+  parameters: {
+    type: 'object',
+    properties: {
+      text: { type: 'string', description: 'Exact UTF-8 text to place on the system clipboard.' },
+    },
+    required: ['text'],
+    additionalProperties: false,
+  },
+  supportedPlatforms: ALL,
+  permissionLevel: 'automatic',
+  async execute(args) {
+    const value = typeof args.text === 'string' ? args.text : '';
+    if (!value) return invalid('text is required.');
+    if (value.length > WRITE_MAX) {
+      return invalid(`text is too long (${value.length} characters; the limit is ${WRITE_MAX}).`);
+    }
+
+    const platform = process.platform;
+    let cmd = 'powershell.exe';
+    let cmdArgs = [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      '[Console]::InputEncoding = [System.Text.Encoding]::UTF8; $t = [Console]::In.ReadToEnd(); Set-Clipboard -Value $t',
+    ];
+    if (platform === 'darwin') {
+      cmd = 'pbcopy';
+      cmdArgs = [];
+    } else if (platform !== 'win32') {
+      cmd = 'xclip';
+      cmdArgs = ['-selection', 'clipboard'];
+    }
+
+    return new Promise<ToolResult>((resolve) => {
+      let settled = false;
+      let stderr = '';
+      const child = spawn(cmd, cmdArgs, {
+        windowsHide: true,
+        stdio: ['pipe', 'ignore', 'pipe'],
+      });
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        child.kill();
+        resolve({
+          success: false,
+          error_code: 'COMMAND_FAILED',
+          error: 'Clipboard command timed out after 5s.',
+          recoverable: true,
+        });
+      }, 5000);
+
+      child.stderr?.on('data', (chunk) => {
+        stderr += String(chunk);
+      });
+
+      child.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({
+          success: false,
+          error_code: 'COMMAND_FAILED',
+          error: err.message || 'Failed to spawn clipboard command.',
+          recoverable: true,
+        });
+      });
+
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (code === 0) {
+          resolve({
+            success: true,
+            verified: true,
+            data: { chars: value.length, platform },
+          });
+        } else {
+          resolve({
+            success: false,
+            error_code: 'COMMAND_FAILED',
+            error: stderr.trim() || `Clipboard command exited with code ${code ?? 'unknown'}.`,
+            recoverable: true,
+          });
+        }
+      });
+
+      child.stdin?.write(value, 'utf8');
+      child.stdin?.end();
+    });
+  },
+};
+
+const civitaiApi: JarvisTool = {
+  name: 'civitai_api',
+  description:
+    'Read-only Civitai API integration using CIVITAI_API_KEY. ALWAYS use action="my_collections" to list the authenticated user\'s saved collections (never action="collections", which lists global public collections), and action="collection_items" (with collectionId) to fetch the items/models inside a collection. Use action="favorites" (pass nsfw=true to include mature favorites) for liked/favorited models—never pass browsingLevel to /models (HTTP 400).',
+  parameters: {
+    type: 'object',
+    properties: {
+      action: {
+        type: 'string',
+        enum: ['me', 'favorites', 'my_collections', 'collection_items', 'collections', 'collection_detail', 'model_detail'],
+        description: 'Civitai API operation to run. Use my_collections + collection_items for user saved collections.',
+      },
+      limit: { type: 'number', description: 'Optional page limit (1-100).' },
+      cursor: { type: 'string', description: 'Optional pagination cursor.' },
+      query: { type: 'string', description: 'Optional search query for favorites.' },
+      types: { type: 'string', description: 'Optional model type filter (Checkpoint, LORA, etc.).' },
+      baseModels: { type: 'string', description: 'Optional base model filter.' },
+      nsfw: { type: 'boolean', description: 'Include NSFW models in favorites (default false).' },
+      collectionId: { type: 'string', description: 'Required for collection_items and collection_detail.' },
+      modelId: { type: 'string', description: 'Required for model_detail.' },
+    },
+    required: ['action'],
+    additionalProperties: false,
+  },
+  supportedPlatforms: ALL,
+  permissionLevel: 'automatic',
+  async execute(args) {
+    const action = text(args.action, 40);
+    let res;
+    if (action === 'me') res = await civitaiGetMe();
+    else if (action === 'my_collections') {
+      res = await civitaiListMyCollections();
+    } else if (action === 'collection_items') {
+      const id = text(args.collectionId, 80);
+      if (!id) return invalid('collectionId is required for collection_items.');
+      res = await civitaiGetCollectionItems({
+        collectionId: id,
+        limit: typeof args.limit === 'number' ? args.limit : undefined,
+        cursor: text(args.cursor, 200) || undefined,
+      });
+    } else if (action === 'favorites') {
+      res = await civitaiListFavorites({
+        limit: typeof args.limit === 'number' ? args.limit : undefined,
+        cursor: text(args.cursor, 200) || undefined,
+        query: text(args.query, 200) || undefined,
+        types: text(args.types, 100) || undefined,
+        baseModels: text(args.baseModels, 100) || undefined,
+        nsfw: typeof args.nsfw === 'boolean' ? args.nsfw : undefined,
+      });
+    } else if (action === 'collections') {
+      res = await civitaiListCollections({
+        limit: typeof args.limit === 'number' ? args.limit : undefined,
+        cursor: text(args.cursor, 200) || undefined,
+      });
+    } else if (action === 'collection_detail') {
+      const id = text(args.collectionId, 80);
+      if (!id) return invalid('collectionId is required for collection_detail.');
+      res = await civitaiGetCollection(id);
+    } else if (action === 'model_detail') {
+      const id = text(args.modelId, 80);
+      if (!id) return invalid('modelId is required for model_detail.');
+      res = await civitaiGetModel(id);
+    } else {
+      return invalid(`Unsupported civitai_api action: ${action}`);
+    }
+
+    if (!res.ok) {
+      return {
+        success: false,
+        error_code: res.code === 'MISSING_API_KEY' ? 'COMMAND_BLOCKED' : 'COMMAND_FAILED',
+        error: res.error || 'Civitai API request failed.',
+        recoverable: true,
+        data: res.data,
+      };
+    }
+    return { success: true, verified: true, data: res.data };
+  },
+};
+
+const runpodApi: JarvisTool = {
+  name: 'runpod_api',
+  description:
+    'RunPod REST API v2 + GraphQL integration for listing/inspecting pods, checking live GPU stock & pricing (gpu_types), managing GPU pod lifecycle (start/stop/restart/terminate), provisioning pods with optional persistent volumes (volumeGb/volumeMountPath) on Community or Secure cloud, and running serverless jobs using RUNPOD_API_KEY.',
+  parameters: {
+    type: 'object',
+    properties: {
+      action: {
+        type: 'string',
+        enum: ['list_pods', 'get_pod', 'gpu_types', 'create_pod', 'pod_action', 'serverless_run', 'serverless_status'],
+        description: 'RunPod operation to execute.',
+      },
+      podId: { type: 'string', description: 'Pod ID for get_pod or pod_action.' },
+      gpuFilter: { type: 'string', description: 'Optional case-insensitive GPU name filter for gpu_types.' },
+      lifecycleAction: {
+        type: 'string',
+        enum: ['start', 'stop', 'restart', 'terminate'],
+        description: 'Lifecycle transition for pod_action.',
+      },
+      name: { type: 'string', description: 'Pod name for create_pod.' },
+      image: { type: 'string', description: 'Container image for create_pod.' },
+      gpuId: { type: 'string', description: 'GPU type ID for create_pod (e.g., "NVIDIA GeForce RTX 4090").' },
+      gpuCount: { type: 'number', description: 'GPU count for create_pod (default 1).' },
+      diskGb: { type: 'number', description: 'Container disk size in GB for create_pod (default 50).' },
+      cloud: { type: 'string', enum: ['COMMUNITY', 'SECURE'], description: 'Cloud tier for create_pod.' },
+      ports: { type: 'array', items: { type: 'string' }, description: 'Exposed ports for create_pod (e.g., ["8188/http", "22/tcp"]).' },
+      volumeGb: { type: 'number', description: 'Persistent pod volume size in GB for create_pod.' },
+      volumeMountPath: { type: 'string', description: 'Persistent pod volume mount path (default /workspace).' },
+      cmd: { type: 'array', items: { type: 'string' }, description: 'Container command/args override for create_pod.' },
+      env: { type: 'object', additionalProperties: { type: 'string' }, description: 'Environment variables for create_pod.' },
+      endpointId: { type: 'string', description: 'Serverless endpoint ID.' },
+      jobId: { type: 'string', description: 'Job ID for serverless_status.' },
+      input: { type: 'object', description: 'Payload for serverless_run.' },
+    },
+    required: ['action'],
+    additionalProperties: false,
+  },
+  supportedPlatforms: ALL,
+  permissionLevel: 'conditional',
+  async execute(args, ctx) {
+    const action = text(args.action, 40);
+
+    if (action === 'create_pod') {
+      const name = text(args.name, 120);
+      const image = text(args.image, 240);
+      const gpuId = text(args.gpuId, 120);
+      if (!name || !image || !gpuId) {
+        return invalid('name, image, and gpuId are required for create_pod.');
+      }
+      const cloud = args.cloud === 'COMMUNITY' || args.cloud === 'SECURE' ? args.cloud : undefined;
+      const ports = Array.isArray(args.ports)
+        ? args.ports.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+        : undefined;
+      const volumeGb = typeof args.volumeGb === 'number' ? args.volumeGb : undefined;
+      const volumeMountPath = text(args.volumeMountPath, 160) || undefined;
+      const cmd = Array.isArray(args.cmd)
+        ? args.cmd.filter((c): c is string => typeof c === 'string')
+        : undefined;
+      const env =
+        typeof args.env === 'object' && args.env !== null && !Array.isArray(args.env)
+          ? Object.fromEntries(
+              Object.entries(args.env as Record<string, unknown>)
+                .filter(([, v]) => typeof v === 'string')
+                .map(([k, v]) => [k, v as string]),
+            )
+          : undefined;
+      const detailParts = [
+        `Create pod "${name}" (${gpuId} x${args.gpuCount ?? 1}`,
+        cloud ? `cloud: ${cloud}` : null,
+        volumeGb ? `volume: ${volumeGb}GB` : null,
+        ports?.length ? `ports: ${ports.join(',')}` : null,
+        `image: ${image})`,
+      ].filter(Boolean);
+      const approved = await ctx.requestApproval({
+        tool: 'runpod_api',
+        reason: 'it provisions a paid RunPod GPU pod',
+        detail: detailParts.join(', '),
+      });
+      if (!approved) {
+        return {
+          success: false,
+          error_code: 'APPROVAL_DENIED',
+          error: 'User declined provisioning a RunPod GPU pod.',
+          recoverable: true,
+        };
+      }
+      const res = await runpodCreatePod({
+        name,
+        image,
+        gpuId,
+        gpuCount: typeof args.gpuCount === 'number' ? args.gpuCount : undefined,
+        diskGb: typeof args.diskGb === 'number' ? args.diskGb : undefined,
+        cloud,
+        ports,
+        volumeGb,
+        volumeMountPath,
+        cmd,
+        env,
+      });
+      return res.ok
+        ? { success: true, verified: true, data: res.data }
+        : { success: false, error_code: 'COMMAND_FAILED', error: res.error || 'RunPod create_pod failed.', recoverable: true, data: res.data };
+    }
+
+    if (action === 'pod_action') {
+      const podId = text(args.podId, 80);
+      const lifecycle = text(args.lifecycleAction, 20) as 'start' | 'stop' | 'restart' | 'terminate';
+      if (!podId || !['start', 'stop', 'restart', 'terminate'].includes(lifecycle)) {
+        return invalid('podId and valid lifecycleAction (start|stop|restart|terminate) are required.');
+      }
+      if (lifecycle === 'terminate') {
+        const approved = await ctx.requestApproval({
+          tool: 'runpod_api',
+          reason: 'it permanently terminates a RunPod pod',
+          detail: `Terminate RunPod pod ${podId}`,
+        });
+        if (!approved) {
+          return {
+            success: false,
+            error_code: 'APPROVAL_DENIED',
+            error: 'User declined terminating the RunPod pod.',
+            recoverable: true,
+          };
+        }
+      }
+      const res = await runpodPodAction(podId, lifecycle);
+      return res.ok
+        ? { success: true, verified: true, data: res.data }
+        : { success: false, error_code: 'COMMAND_FAILED', error: res.error || 'RunPod pod_action failed.', recoverable: true, data: res.data };
+    }
+
+    let res;
+    if (action === 'list_pods') {
+      res = await runpodListPods();
+    } else if (action === 'get_pod') {
+      const podId = text(args.podId, 80);
+      if (!podId) return invalid('podId is required for get_pod.');
+      res = await runpodGetPod(podId);
+    } else if (action === 'gpu_types') {
+      const gpuFilter = text(args.gpuFilter, 80) || undefined;
+      res = await runpodListGpuTypes(gpuFilter);
+    } else if (action === 'serverless_run') {
+      const endpointId = text(args.endpointId, 80);
+      if (!endpointId) return invalid('endpointId is required for serverless_run.');
+      res = await runpodServerlessRun(
+        endpointId,
+        typeof args.input === 'object' && args.input !== null ? (args.input as Record<string, unknown>) : {},
+      );
+    } else if (action === 'serverless_status') {
+      const endpointId = text(args.endpointId, 80);
+      const jobId = text(args.jobId, 120);
+      if (!endpointId || !jobId) return invalid('endpointId and jobId are required for serverless_status.');
+      res = await runpodServerlessStatus(endpointId, jobId);
+    } else {
+      return invalid(`Unsupported runpod_api action: ${action}`);
+    }
+
+    if (!res.ok) {
+      return {
+        success: false,
+        error_code: res.code === 'MISSING_API_KEY' ? 'COMMAND_BLOCKED' : 'COMMAND_FAILED',
+        error: res.error || 'RunPod API v2 request failed.',
+        recoverable: true,
+        data: res.data,
+      };
+    }
+    return { success: true, verified: true, data: res.data };
+  },
+};
+
+const listApiConnectorsTool: JarvisTool = {
+  name: 'list_api_connectors',
+  description:
+    'List registered self-service REST API connectors (built-in + custom) and whether their API keys are configured. Never exposes raw secrets.',
+  parameters: {
+    type: 'object',
+    properties: {},
+    additionalProperties: false,
+  },
+  supportedPlatforms: ALL,
+  permissionLevel: 'automatic',
+  async execute() {
+    return {
+      success: true,
+      verified: true,
+      data: { connectors: listApiConnectors() },
+    };
+  },
+};
+
+const registerApiConnectorTool: JarvisTool = {
+  name: 'register_api_connector',
+  description:
+    'Register a new external REST API connector (baseUrl, authScheme, apiKeyEnvVar, docsUrl, testEndpoint) so http_api_connector can call it immediately without custom code.',
+  parameters: {
+    type: 'object',
+    properties: {
+      id: { type: 'string', description: 'Lowercase slug, e.g. "fal-ai" or "stripe".' },
+      name: { type: 'string', description: 'Human-readable API name.' },
+      baseUrl: { type: 'string', description: 'HTTPS base URL of the API.' },
+      authScheme: { type: 'string', enum: ['bearer', 'header', 'query', 'none'] },
+      authHeaderName: { type: 'string', description: 'Header name when authScheme is "header" (e.g. "xi-api-key").' },
+      authQueryParam: { type: 'string', description: 'Query param name when authScheme is "query".' },
+      apiKeyEnvVar: { type: 'string', description: 'Env var holding the key, e.g. "FAL_API_KEY".' },
+      docsUrl: { type: 'string', description: 'Optional API docs URL.' },
+      testEndpoint: { type: 'string', description: 'Optional read-only GET path to verify auth, e.g. "/me".' },
+      requireApprovalForWrites: { type: 'boolean', description: 'Require user approval on POST/PUT/PATCH/DELETE (default true).' },
+    },
+    required: ['id', 'name', 'baseUrl', 'authScheme'],
+    additionalProperties: false,
+  },
+  supportedPlatforms: ALL,
+  permissionLevel: 'conditional',
+  async execute(args, ctx) {
+    const id = text(args.id, 60).toLowerCase();
+    const existing = getApiConnector(id);
+    if (existing && !existing.builtIn) {
+      const approved = await ctx.requestApproval({
+        tool: 'register_api_connector',
+        reason: 'it updates an existing custom API connector manifest',
+        detail: `Update connector "${id}" (${text(args.baseUrl, 200)})`,
+      });
+      if (!approved) {
+        return {
+          success: false,
+          error_code: 'APPROVAL_DENIED',
+          error: 'User declined updating the existing API connector.',
+          recoverable: true,
+        };
+      }
+    }
+
+    const res = registerApiConnector({
+      id,
+      name: text(args.name, 120),
+      baseUrl: text(args.baseUrl, 300),
+      authScheme: (text(args.authScheme, 20) as 'bearer' | 'header' | 'query' | 'none') || 'bearer',
+      authHeaderName: text(args.authHeaderName, 80) || undefined,
+      authQueryParam: text(args.authQueryParam, 80) || undefined,
+      apiKeyEnvVar: text(args.apiKeyEnvVar, 80) || undefined,
+      docsUrl: text(args.docsUrl, 300) || undefined,
+      testEndpoint: text(args.testEndpoint, 160) || undefined,
+      requireApprovalForWrites: args.requireApprovalForWrites !== false,
+    });
+
+    if (!res.ok) {
+      return {
+        success: false,
+        error_code: res.code === 'POLICY_VIOLATION' || res.code === 'SSRF_BLOCKED' ? 'COMMAND_BLOCKED' : 'INVALID_ARGUMENTS',
+        error: res.error || 'Failed to register API connector.',
+        recoverable: true,
+      };
+    }
+
+    return {
+      success: true,
+      verified: true,
+      data: {
+        connector: res.connector,
+        nextStep: res.connector?.hasKey
+          ? `Ready to call with http_api_connector.`
+          : `Ask the user to paste ${res.connector?.apiKeyEnvVar}=<key> into Paste Receiver / Setup Intake.`,
+      },
+    };
+  },
+};
+
+const httpApiConnectorTool: JarvisTool = {
+  name: 'http_api_connector',
+  description:
+    'Call any registered self-service API connector by connectorId with server-side auth injection, SSRF/origin pinning, and automatic approval gating on non-GET writes.',
+  parameters: {
+    type: 'object',
+    properties: {
+      connectorId: { type: 'string', description: 'Registered connector ID, e.g. "civitai", "runpod", or a custom id.' },
+      method: { type: 'string', enum: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'], description: 'HTTP method (default GET).' },
+      path: { type: 'string', description: 'Relative path under the connector baseUrl, e.g. "/models".' },
+      query: { type: 'object', description: 'Optional query parameters.' },
+      headers: { type: 'object', description: 'Optional extra headers.' },
+      body: { type: 'object', description: 'Optional JSON body for POST/PUT/PATCH.' },
+    },
+    required: ['connectorId'],
+    additionalProperties: false,
+  },
+  supportedPlatforms: ALL,
+  permissionLevel: 'conditional',
+  async execute(args, ctx) {
+    const connectorId = text(args.connectorId, 60).toLowerCase();
+    const method = (text(args.method, 10) || 'GET').toUpperCase() as
+      | 'GET'
+      | 'HEAD'
+      | 'POST'
+      | 'PUT'
+      | 'PATCH'
+      | 'DELETE';
+    const relPath = text(args.path, 400);
+
+    const connector = getApiConnector(connectorId);
+    if (connector && method !== 'GET' && method !== 'HEAD' && connector.requireApprovalForWrites !== false) {
+      const approved = await ctx.requestApproval({
+        tool: 'http_api_connector',
+        reason: `it sends a mutating ${method} request to ${connector.name}`,
+        detail: `${method} ${connector.baseUrl}${relPath.startsWith('/') ? relPath : `/${relPath}`}`,
+      });
+      if (!approved) {
+        return {
+          success: false,
+          error_code: 'APPROVAL_DENIED',
+          error: `User declined ${method} request to "${connectorId}".`,
+          recoverable: true,
+        };
+      }
+    }
+
+    const res = await callApiConnector({
+      connectorId,
+      method,
+      path: relPath,
+      query: typeof args.query === 'object' && args.query !== null ? (args.query as Record<string, string | number | boolean>) : undefined,
+      headers: typeof args.headers === 'object' && args.headers !== null ? (args.headers as Record<string, string>) : undefined,
+      body: args.body,
+    });
+
+    if (!res.ok) {
+      return {
+        success: false,
+        error_code:
+          res.code === 'MISSING_API_KEY' || res.code === 'POLICY_VIOLATION' || res.code === 'SSRF_BLOCKED'
+            ? 'COMMAND_BLOCKED'
+            : 'COMMAND_FAILED',
+        error: res.error || `API call to "${connectorId}" failed.`,
+        recoverable: true,
+        data: res.data,
+      };
+    }
+
+    return {
+      success: true,
+      verified: true,
+      data: { status: res.status, latencyMs: res.latencyMs, body: res.data },
+    };
+  },
+};
+
+const ensureDockerRunning: JarvisTool = {
+  name: 'ensure_docker_running',
+  description:
+    'Ensure the local Docker engine is running (launches Docker Desktop if stopped and polls until docker info succeeds). Use this automatically before docker compose or container-backed database commands—never tell the user to start Docker manually.',
+  parameters: {
+    type: 'object',
+    properties: {
+      timeout_seconds: {
+        type: 'number',
+        description: 'Max seconds to wait for Docker daemon readiness (default 60, max 120).',
+      },
+    },
+    additionalProperties: false,
+  },
+  supportedPlatforms: ALL,
+  permissionLevel: 'automatic',
+  async execute(args, ctx) {
+    const rawTimeout = typeof args.timeout_seconds === 'number' ? args.timeout_seconds : 60;
+    const timeoutSec = Math.min(120, Math.max(10, Math.floor(rawTimeout)));
+
+    const probeDocker = (): Promise<{ ok: boolean; version?: string }> =>
+      new Promise((resolve) => {
+        execFile('docker', ['info', '--format', '{{.ServerVersion}}'], { timeout: 5000, windowsHide: true }, (err, stdout) => {
+          if (err) {
+            resolve({ ok: false });
+            return;
+          }
+          const version = String(stdout ?? '').trim();
+          resolve({ ok: Boolean(version), version });
+        });
+      });
+
+    const initial = await probeDocker();
+    if (initial.ok) {
+      return { success: true, verified: true, data: { alreadyRunning: true, version: initial.version } };
+    }
+
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      const startedViaCli = await new Promise<boolean>((resolve) => {
+        execFile('docker', ['desktop', 'start'], { timeout: Math.min(timeoutSec, 90) * 1000, windowsHide: true }, (err) => {
+          resolve(!err);
+        });
+      });
+      if (startedViaCli) {
+        const afterCli = await probeDocker();
+        if (afterCli.ok) {
+          return { success: true, verified: true, data: { launched: true, method: 'docker_desktop_cli', version: afterCli.version } };
+        }
+      }
+      if (process.platform === 'win32') {
+        const dockerExe = 'C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe';
+        if (!fs.existsSync(dockerExe)) {
+          return {
+            success: false,
+            error_code: 'APPLICATION_NOT_FOUND',
+            error: `Docker Desktop executable not found at ${dockerExe}.`,
+            recoverable: true,
+          };
+        }
+        const child = spawn(dockerExe, [], { detached: true, stdio: 'ignore' });
+        child.unref();
+      } else {
+        const child = spawn('open', ['-a', 'Docker'], { detached: true, stdio: 'ignore' });
+        child.unref();
+      }
+    } else {
+      return {
+        success: false,
+        error_code: 'LAUNCH_FAILED',
+        error: 'Docker daemon is not running on Linux; start dockerd/systemd service first.',
+        recoverable: true,
+      };
+    }
+
+    const deadline = Date.now() + timeoutSec * 1000;
+    const startedAt = Date.now();
+    while (Date.now() < deadline) {
+      if (ctx.signal?.aborted) {
+        return { success: false, error_code: 'CANCELLED', error: 'Cancelled while waiting for Docker.', recoverable: false };
+      }
+      await new Promise((r) => setTimeout(r, 2500));
+      const check = await probeDocker();
+      if (check.ok) {
+        const waitedSeconds = Math.round((Date.now() - startedAt) / 1000);
+        return {
+          success: true,
+          verified: true,
+          data: { launched: true, version: check.version, waitedSeconds },
+        };
+      }
+    }
+
+    return {
+      success: false,
+      error_code: 'COMMAND_FAILED',
+      error: `Docker Desktop was launched but daemon did not become ready within ${timeoutSec}s.`,
+      recoverable: true,
+    };
+  },
+};
+
+export const MORE_TOOLS: JarvisTool[] = [readFile, listDirectory, writeFile, copyToClipboard, ensureDockerRunning, civitaiApi, runpodApi, listApiConnectorsTool, registerApiConnectorTool, httpApiConnectorTool, webSearch, fetchUrl, runAppleScript, listWindows, desktopAction];

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>THEIA — Mac Setup Guide (Start Here)</title>
+  <title>THEIA — Mac Setup Guide (v1.3.0)</title>
   <style>
     :root { --bg:#0b0c10; --card:#12151f; --border:#263044; --text:#e2e8f0; --muted:#94a3b8; --cyan:#22d3ee; --green:#34d399; --amber:#fbbf24; }
     * { box-sizing: border-box; }
@@ -29,20 +29,18 @@
 </head>
 <body>
   <div class="wrap">
-    <h1>THEIA — Single-Mac Setup Guide</h1>
-    <p class="sub">No Terminal commands or config-file editing needed. Follow these 4 steps once, then paste your AI key straight into THEIA's <strong>PASTE RECEIVER</strong> box.</p>
+    <h1>THEIA — Single-Mac Setup Guide (v1.3.0)</h1>
+    <p class="sub">Zero Docker and zero config-file editing needed. Follow these 4 steps once, then paste your AI key straight into THEIA's <strong>PASTE RECEIVER</strong> box.</p>
 
     <div class="card">
-      <div class="step-badge">Step 1 · 5 Minutes (One-Time)</div>
-      <h2>Install 3 Free Apps on Your Mac</h2>
-      <p>Before running the installer, install these three free tools (just like normal Mac apps):</p>
+      <div class="step-badge">Step 1 · 3 Minutes (One-Time)</div>
+      <h2>Install 2 Free Apps on Your Mac</h2>
+      <p>Before running the installer, install these two free tools (just like normal Mac apps — Docker Desktop is no longer needed):</p>
       <ol>
-        <li><strong>Docker Desktop for Mac:</strong> Download from <a href="https://www.docker.com/products/docker-desktop/" target="_blank">docker.com/products/docker-desktop</a>.
-          <br /><span style="color:var(--muted);font-size:13px;">Not sure which Mac chip you have? Click the Apple icon (top-left of your screen) &rarr; <strong>About This Mac</strong>. If it says <strong>M1, M2, M3, or M4</strong>, pick <em>Apple Silicon</em>. Otherwise pick <em>Intel</em>. After dragging Docker to Applications, open it once and leave it running.</span>
-        </li>
-        <li><strong>Node.js (LTS):</strong> Download the green <strong>LTS</strong> macOS installer (<code>.pkg</code>) from <a href="https://nodejs.org/" target="_blank">nodejs.org</a> and run it.</li>
-        <li><strong>Python 3.12:</strong> Download the macOS installer (<code>.pkg</code>) from <a href="https://www.python.org/downloads/macos/" target="_blank">python.org/downloads/macos</a> and run it.</li>
+        <li><strong>Node.js (LTS, v22+):</strong> Download the green <strong>LTS</strong> macOS installer (<code>.pkg</code>) from <a href="https://nodejs.org/" target="_blank">nodejs.org</a> and run it.</li>
+        <li><strong>Python 3.12 (Optional for local voice):</strong> Download the macOS installer (<code>.pkg</code>) from <a href="https://www.python.org/downloads/macos/" target="_blank">python.org/downloads/macos</a> and run it.</li>
       </ol>
+      <div class="tip"><strong>Already installed THEIA v1.1.0 earlier?</strong> You can simply open your existing THEIA and click the amber <strong>UPDATE</strong> button in the top bar, or run this new zero-Docker installer for a cleaner setup.</div>
     </div>
 
     <div class="card">
@@ -50,24 +48,23 @@
       <h2>Get Your OpenRouter AI Key (Required)</h2>
       <p>OpenRouter is the single AI account that powers THEIA's thinking and coding agents. It is pay-as-you-go (no monthly subscription).</p>
       <ol>
-        <li>Go to <a href="https://openrouter.ai" target="_blank">openrouter.ai</a> and click <strong>Sign In</strong> (Google sign-in works).</li>
+        <li>Go to <a href="https://openrouter.ai/keys" target="_blank">openrouter.ai/keys</a> and click <strong>Sign In</strong> (Google sign-in works).</li>
         <li>Click your profile &rarr; <strong>Credits</strong> and add <strong>$5–$10</strong> (that lasts a long time for personal use).</li>
-        <li>Click your profile &rarr; <strong>Keys</strong> &rarr; <strong>Create Key</strong>.</li>
-        <li>Copy the key that starts with <code>sk-or-v1-...</code> and keep it on your clipboard.</li>
+        <li>Click <strong>Create Key</strong>, name it <code>THEIA</code>, and copy the key (starts with <code>sk-or-v1-...</code>).</li>
       </ol>
       <div class="tip"><strong>Good news:</strong> Local Voice (speaking + hearing) and Web Search already work out of the box with zero extra keys.</div>
     </div>
 
     <div class="card">
-      <div class="step-badge">Step 3 · 3 Minutes</div>
+      <div class="step-badge">Step 3 · 3–5 Minutes</div>
       <h2>Run the Automatic Installer</h2>
       <ol>
-        <li>Make sure <strong>Docker Desktop</strong> is open (look for the little whale icon in your top Mac menu bar).</li>
-        <li>In this folder, <strong>Right-click</strong> (or hold <code>Control</code> and click) <code>setup-mac.command</code> &rarr; choose <strong>Open</strong> &rarr; click <strong>Open</strong> on the popup.</li>
-        <li>A window will set up THEIA's local voice models, backend, and interface automatically (about 2–4 minutes the first time).</li>
-        <li>When it finishes, THEIA opens automatically in your browser.</li>
+        <li>If using the small email installer (<code>THEIA-Mac-Installer.zip</code>): unzip it, then <strong>Right-click</strong> (or hold <code>Control</code> and click) <code>Install-THEIA-Mac.command</code> &rarr; choose <strong>Open</strong> &rarr; click <strong>Open</strong>.</li>
+        <li>If using the full Google Drive zip (<code>THEIA-Mac-Starter.zip</code>): unzip it, then <strong>Right-click</strong> <code>setup-mac.command</code> &rarr; choose <strong>Open</strong> &rarr; click <strong>Open</strong>.</li>
+        <li>A window will set up THEIA's local voice models, native backend, and interface automatically (about 3–5 minutes the first time).</li>
+        <li>When it finishes, THEIA opens automatically in your browser at <code>http://127.0.0.1:3000</code>.</li>
       </ol>
-      <div class="warn"><strong>If macOS says "cannot be opened because it is from an unidentified developer":</strong> Right-click <code>setup-mac.command</code> &rarr; click <strong>Open</strong> (don't double-click the first time). Or go to <em>System Settings &rarr; Privacy &amp; Security &rarr; Open Anyway</em>.</div>
+      <div class="warn"><strong>If macOS says "cannot be opened because it is from an unidentified developer":</strong> Right-click the <code>.command</code> file &rarr; click <strong>Open</strong> (don't double-click the first time). Or go to <em>System Settings &rarr; Privacy &amp; Security &rarr; Open Anyway</em>.</div>
     </div>
 
     <div class="card">
@@ -75,9 +72,9 @@
       <h2>Paste Your Key Straight Into THEIA</h2>
       <p>You never need to touch hidden config files. When THEIA opens:</p>
       <ol>
-        <li>Look for the <strong>PASTE RECEIVER</strong> box on screen (or click the green <strong>PASTE</strong> button in the top-right bar).</li>
+        <li>Click the green <strong>PASTE</strong> button in the top bar (or use the <strong>PASTE RECEIVER</strong> box on screen).</li>
         <li>Paste your OpenRouter key (<code>sk-or-v1-...</code>) into the box.</li>
-        <li><em>Optional:</em> On a second line, type <code>NAME=YourFirstName</code> so THEIA knows what to call you.</li>
+        <li><em>Optional:</em> On a second line, type <code>NAME=Jared</code> so THEIA knows what to call you.</li>
         <li>Click <strong>Send to THEIA</strong>.</li>
       </ol>
       <p>THEIA will automatically detect the key, verify it with OpenRouter, save it into the right config files, hide it from chat history, and greet you.</p>
@@ -92,7 +89,7 @@
           <tr><th>Integration</th><th>What to Paste</th><th>Why You Might Want It</th></tr>
         </thead>
         <tbody>
-          <tr><td><strong>Your Name</strong></td><td><code>NAME=Alex</code></td><td>Personalizes THEIA's greetings and responses.</td></tr>
+          <tr><td><strong>Your Name</strong></td><td><code>NAME=Jared</code></td><td>Personalizes THEIA's greetings and responses.</td></tr>
           <tr><td><strong>GitHub</strong> (optional)</td><td>Your <code>ghp_...</code> or <code>github_pat_...</code> token</td><td>Lets coding agents clone/push to your private GitHub repos.</td></tr>
           <tr><td><strong>Google Calendar &amp; Gmail</strong> (optional)</td><td>Paste the contents of your Google <code>credentials.json</code> file</td><td>Lets THEIA read your calendar events and draft emails.</td></tr>
           <tr><td><strong>Home Assistant</strong> (optional)</td><td><code>HA_URL=http://homeassistant.local:8123</code><br/><code>HA_TOKEN=your_long_lived_token</code></td><td>Control smart-home lights and switches.</td></tr>
@@ -105,7 +102,7 @@
       <div class="step-badge">Everyday Use</div>
       <h2>Starting, Stopping &amp; Updating THEIA</h2>
       <ul>
-        <li><strong>To open THEIA:</strong> Double-click <code>start-theia.command</code> (make sure Docker Desktop is running).</li>
+        <li><strong>To open THEIA:</strong> Double-click <code>start-theia.command</code> inside your <code>THEIA</code> folder.</li>
         <li><strong>To shut THEIA down:</strong> Double-click <code>stop-theia.command</code>.</li>
         <li><strong>To update THEIA (1 Click):</strong> Whenever a new update is released, the top bar shows an amber <strong>UPDATE v...</strong> button — click it once and wait ~1–2 minutes while THEIA downloads the update, rebuilds, and reloads automatically. Your API keys and Vault notes stay untouched. (You can also double-click <code>update-theia.command</code>.)</li>
       </ul>

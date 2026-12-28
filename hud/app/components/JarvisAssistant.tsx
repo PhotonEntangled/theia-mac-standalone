@@ -52,6 +52,7 @@ import { automationPromptList, fetchAutomations, fireAutomation, matchCue } from
 import { connectOpenAIVoice, sendVoiceHeartbeat, startLocalVoiceCall } from '../lib/desktopAuth';
 import { addUsage, noUsage, settleUsage } from '../lib/voiceUsage';
 import { LocalVoiceSession } from '../lib/localVoice';
+import type { VoiceTurnGateState } from '../lib/voiceTurnGate';
 import { ensureMicAccess } from '../lib/micPermission';
 import { sayLocalLine, speakLineBlob, whenLocalVoiceReady, type VoiceSetupState } from '../lib/localSpeech';
 import { isVoiceLimitEvent, voiceFailureLine } from '../lib/voiceFailure';
@@ -103,7 +104,7 @@ const LOCKED_RESULT = {
 /** The live call, whichever service is running it. */
 interface VoiceSessionHandle {
   status: string;
-  sendUserMessage: (text: string) => void;
+  sendUserMessage: (text: string, opts?: { mode?: 'text' | 'voice'; images?: string[] }) => void;
   getOutputVolume: () => number;
   getId: () => string;
   sendContextualUpdate?: (text: string) => void;
@@ -442,7 +443,7 @@ function isDesktopPanelPosition(value: unknown): value is DesktopPanelPosition {
   );
 }
 
-export function JarvisAssistant({ compact = false, roundDisplay = false }: { compact?: boolean; roundDisplay?: boolean }) {
+export function JarvisAssistant({ compact = false, roundDisplay = false, hideVisuals = false }: { compact?: boolean; roundDisplay?: boolean; hideVisuals?: boolean }) {
   const [status, setStatus] = useState<'idle' | 'listening' | 'active' | 'error'>('idle');
   const [lastError, setLastError] = useState<string | null>(null);
   const [errorReport, setErrorReport] = useState<VoiceErrorReport | null>(null);
@@ -475,6 +476,8 @@ export function JarvisAssistant({ compact = false, roundDisplay = false }: { com
   }
 
   const [micMuted, setMicMuted] = useState(false);
+  const [turnGateState, setTurnGateState] = useState<VoiceTurnGateState | null>(null);
+  const [dismissedIgnoredAt, setDismissedIgnoredAt] = useState<number>(0);
   /** Listening, thinking or speaking, read from what the voice session already knows (A114). */
   const [callPhase, setCallPhase] = useState<CallPhase>('listening');
   /** The cloud voice's part of that, kept up to date by its data channel. */
@@ -1938,7 +1941,7 @@ export function JarvisAssistant({ compact = false, roundDisplay = false }: { com
         status: 'connecting',
         getId: () => callId,
         getOutputVolume: outputVolume,
-        sendUserMessage: (text: string) => {
+        sendUserMessage: (text: string, _opts?: { mode?: 'text' | 'voice'; images?: string[] }) => {
           send({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } });
           requestResponse();
         },
@@ -2308,6 +2311,14 @@ export function JarvisAssistant({ compact = false, roundDisplay = false }: { com
         onUsage: (used) => {
           if (localVoiceRef.current === created) addUsage(openaiUsageRef.current, used);
         },
+        onTurnGateChange: (gateState) => {
+          if (localVoiceRef.current === created) setTurnGateState(gateState);
+        },
+        onAmbientIgnored: (ignoredText, reason) => {
+          if (localVoiceRef.current === created) {
+            traceVoice(`IGNORED · ambient: "${ignoredText}" (${reason})`, 'info');
+          }
+        },
         onEnded: (reason) => {
           if (localVoiceRef.current !== created) return;
           console.warn('[voice] Local voice ended:', reason);
@@ -2344,7 +2355,7 @@ export function JarvisAssistant({ compact = false, roundDisplay = false }: { com
         status: 'connected',
         getId: () => created.getId(),
         getOutputVolume: () => created.getOutputVolume(),
-        sendUserMessage: (text: string) => created.sendUserMessage(text),
+        sendUserMessage: (text: string, opts?: { mode?: 'text' | 'voice'; images?: string[] }) => created.sendUserMessage(text, opts),
         sendContextualUpdate: (text: string) => created.sendContextualUpdate(text),
       };
       openaiSessionRef.current = handle;
@@ -2443,6 +2454,7 @@ export function JarvisAssistant({ compact = false, roundDisplay = false }: { com
     // Signal wake word service that mic is available again
     lastDisconnectAtRef.current = Date.now();
     window.electron?.setWakeWordMicInUse?.(false);
+    setTurnGateState(null);
     setStatus('idle');
   }
 
@@ -2609,12 +2621,17 @@ export function JarvisAssistant({ compact = false, roundDisplay = false }: { com
             return;
           }
         }
-        if (addedPhotos.length > 0) {
+        if (addedPhotos.length > 0 && !localVoiceRef.current) {
           injectPhotosIntoSession(addedPhotos);
         }
         playAgentTracks();
         traceNote(finalText, 'prompt');
-        voiceSessionRef.current?.sendUserMessage(finalText);
+        voiceSessionRef.current?.sendUserMessage(finalText, {
+          mode: 'text',
+          ...(localVoiceRef.current && addedPhotos.length > 0
+            ? { images: addedPhotos.map((p) => p.dataUrl) }
+            : {}),
+        });
         if (!wasOn) await waitUntilSpoken(120000);
       } finally {
         if (!wasOn && statusRef.current !== 'idle') disconnectRef.current();
@@ -2622,17 +2639,62 @@ export function JarvisAssistant({ compact = false, roundDisplay = false }: { com
     };
 
     const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ text?: string; images?: WidgetImage[] }>).detail;
+      const detail = (event as CustomEvent<{ text?: string; spokenLine?: string; images?: WidgetImage[] }>).detail;
       const text = detail?.text?.trim() ?? '';
+      const spokenLine = detail?.spokenLine?.trim() ?? '';
       const images = Array.isArray(detail?.images) ? detail.images : undefined;
-      if (!text && (!images || images.length === 0)) return;
-      chain = chain.then(() => speak(text, images)).catch((err) => {
+      if (!text && !spokenLine && (!images || images.length === 0)) return;
+
+      const deliver = async () => {
+        // Interlock with Turn Gate & live speech: wait until idle >= 2.5s (max 90s)
+        const deadline = Date.now() + 90_000;
+        let idleSince: number | null = null;
+        while (Date.now() < deadline) {
+          const lv = localVoiceRef.current;
+          const busyNow =
+            Boolean(lv?.isHoldingThought()) ||
+            Boolean(lv?.signals().replying) ||
+            Boolean(lv?.signals().playing);
+          if (!busyNow) {
+            if (idleSince === null) idleSince = Date.now();
+            if (Date.now() - idleSince >= 2500) break;
+          } else {
+            idleSince = null;
+          }
+          await new Promise((r) => setTimeout(r, 400));
+        }
+
+        // Fast zero-LLM local speech when a clean 1-sentence spokenLine is provided and no images need vision
+        if (spokenLine && (!images || images.length === 0)) {
+          const said = await sayLocalLine(spokenLine).catch(() => false);
+          if (said) {
+            traceNote(spokenLine, 'prompt');
+            logTurn(getMemoryAccountId(), 'jarvis', spokenLine);
+            return;
+          }
+        }
+        await speak(text || spokenLine, images);
+      };
+
+      chain = chain.then(deliver).catch((err) => {
         console.error('[Jarvis] announcement failed', err);
       });
     };
 
+    const onThreadUpdated = (event: Event) => {
+      const item = (event as CustomEvent<{ title?: string; label?: string }>).detail;
+      const lv = localVoiceRef.current;
+      if (lv && lv.status === 'connected' && item?.title) {
+        lv.sendContextualUpdate(`Cross-channel update in unified thread: ${item.title}`);
+      }
+    };
+
     window.addEventListener('jarvis:announce', handler);
-    return () => window.removeEventListener('jarvis:announce', handler);
+    window.addEventListener('aletheia:thread-updated', onThreadUpdated);
+    return () => {
+      window.removeEventListener('jarvis:announce', handler);
+      window.removeEventListener('aletheia:thread-updated', onThreadUpdated);
+    };
   }, []);
 
   function setMicrophoneMuted(muted: boolean) {
@@ -2790,7 +2852,7 @@ export function JarvisAssistant({ compact = false, roundDisplay = false }: { com
       {!compact && !roundDisplay && <HudAmbient look={look} name={assistant.name} />}
 
       {/* Grid overlay */}
-      {settings.grid && settings.grid !== 'off' && (
+      {!hideVisuals && settings.grid && settings.grid !== 'off' && (
         <div
           className="fixed inset-0 pointer-events-none"
           style={{
@@ -2804,6 +2866,7 @@ export function JarvisAssistant({ compact = false, roundDisplay = false }: { com
         />
       )}
 
+      {!hideVisuals && (
       <div className={`fixed inset-0 flex overflow-hidden pointer-events-none select-none ${
         compact
           ? 'items-end justify-end pb-6 pr-6 z-[60]'
@@ -3081,7 +3144,67 @@ export function JarvisAssistant({ compact = false, roundDisplay = false }: { com
                 ) : status === 'listening' ? (
                   'Establishing link'
                 ) : status === 'active' ? (
-                  <span aria-live="polite">{phaseReadout(callPhase, micMuted)}</span>
+                  <>
+                    <span aria-live="polite">{phaseReadout(callPhase, micMuted)}</span>
+                    {turnGateState?.mode === 'holding' && turnGateState.draft && (
+                      <div className="pointer-events-auto mt-2 mx-auto max-w-sm rounded-xl border border-amber-400/40 bg-amber-950/50 px-3 py-2 text-left text-[11px] text-amber-100 backdrop-blur-md">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] uppercase tracking-wider text-amber-300">
+                            Holding Thought{turnGateState.backchannelPlayed ? ' · listening' : ''}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => localVoiceRef.current?.sendHeldThought()}
+                              className="rounded bg-amber-400/20 px-2 py-0.5 text-[10px] font-medium text-amber-100 hover:bg-amber-400/35"
+                            >
+                              Send Now
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => localVoiceRef.current?.clearHeldThought()}
+                              className="rounded bg-white/10 px-2 py-0.5 text-[10px] text-white/75 hover:bg-white/20"
+                            >
+                              Clear
+                            </button>
+                          </div>
+                        </div>
+                        <p className="mt-1 line-clamp-2 text-[11px] text-amber-50/90">
+                          “{turnGateState.draft}”
+                        </p>
+                      </div>
+                    )}
+                    {turnGateState?.lastIgnored &&
+                      turnGateState.lastIgnored.at !== dismissedIgnoredAt &&
+                      Date.now() - turnGateState.lastIgnored.at < 20_000 && (
+                        <div className="pointer-events-auto mt-1.5 mx-auto flex max-w-sm items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/45 px-2.5 py-1 text-[10px] text-white/60 backdrop-blur-sm">
+                          <span className="truncate">
+                            IGNORED · ambient: “{turnGateState.lastIgnored.text}”
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const text = turnGateState.lastIgnored?.text;
+                                setDismissedIgnoredAt(turnGateState.lastIgnored?.at ?? 0);
+                                if (text) localVoiceRef.current?.rescueIgnoredUtterance(text);
+                              }}
+                              className="rounded bg-white/10 px-1.5 py-0.5 text-white/85 hover:bg-white/20"
+                            >
+                              Answer
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDismissedIgnoredAt(turnGateState.lastIgnored?.at ?? 0)}
+                              className="px-1 text-white/45 hover:text-white/80"
+                              aria-label="Dismiss ignored utterance"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                  </>
                 ) : status === 'error' ? (
                   <>
                     <span style={{ color: 'var(--jv-bad)' }}>{errorReport ? errorReport.title : 'Connection error'}</span>
@@ -3151,9 +3274,6 @@ export function JarvisAssistant({ compact = false, roundDisplay = false }: { com
           />
         )}
 
-        {/* Hidden Audio Element */}
-        <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
-
         {/* Round Display — back button */}
         {roundDisplay && (
           <button
@@ -3165,6 +3285,10 @@ export function JarvisAssistant({ compact = false, roundDisplay = false }: { com
           </button>
         )}
       </div>
+      )}
+
+      {/* Hidden Audio Element — always mounted even when visuals hidden */}
+      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
       {/* X-Ray Widget */}
       <XrayWidget />

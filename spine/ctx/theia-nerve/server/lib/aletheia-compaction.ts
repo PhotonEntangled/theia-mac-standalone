@@ -259,7 +259,7 @@ export function buildDeterministicFallbackSummary(
 
   const fullText = messages.map((m) => m.content || '').join('\n');
   const pathMatches = Array.from(
-    new Set(fullText.match(/(?:\/srv\/aletheia\/[^\s`'"<>),]+|ALETHEIORAMA\/[^\s`'"<>),]+)/g) || []),
+    new Set(fullText.match(/(?:\/srv\/aletheia\/[^\s`'"<>),]+|THEIA-Vault\/[^\s`'"<>),]+)/g) || []),
   ).slice(0, 10);
 
   const codeMatches = Array.from(new Set(fullText.match(/\b[FDORQA]\d+\b/g) || [])).slice(0, 16);

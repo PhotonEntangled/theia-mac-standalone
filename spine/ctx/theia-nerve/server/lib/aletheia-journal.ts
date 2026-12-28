@@ -2,7 +2,7 @@
  * Shared Aletheia Voice Journal / Diary Store + Strictly Additive Obsidian Writer.
  *
  * - Index: /srv/aletheia/data/journal-index.json
- * - Canonical Markdown notes: /srv/aletheia/vault/ALETHEIORAMA/Journal/YYYY-MM-DD.md
+ * - Canonical Markdown notes: /srv/aletheia/vault/THEIA-Vault/Journal/YYYY-MM-DD.md
  * - Strictly additive: ONLY creates Journal/ if absent and creates or appends to Journal/YYYY-MM-DD.md.
  *   Never modifies, renames, or deletes any existing vault notes outside Journal/YYYY-MM-DD.md.
  * - All dates/times formatted in Pacific/Auckland (NZDT/NZST).

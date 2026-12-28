@@ -12,7 +12,7 @@ import path from 'node:path';
 /** Live nerve checkout. Readable from the jail so a worker can cite the server contract. Writes are rejected. */
 export const NERVE_CONTRACT_ROOT = '/srv/aletheia/stack/theia-nerve';
 
-export const VAULT_READ_ONLY_ROOT = process.env.ALETHEIA_VAULT_DIR?.trim() || '/srv/aletheia/vault/ALETHEIORAMA';
+export const VAULT_READ_ONLY_ROOT = process.env.ALETHEIA_VAULT_DIR?.trim() || '/srv/aletheia/vault/THEIA-Vault';
 
 export const READ_ONLY_WORKER_FS_ROOTS = [NERVE_CONTRACT_ROOT, VAULT_READ_ONLY_ROOT] as const;
 

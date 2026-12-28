@@ -4,10 +4,14 @@ import path from 'path';
 import { NextRequest, NextResponse } from 'next/server';
 import { GOOGLE_CREDENTIALS_DIR, GOOGLE_CREDENTIALS_PATH } from '@/app/lib/mcp/dynamic-config';
 import { resolveJarvisDataDir } from '@/app/lib/server/dataDir';
+import { readHudBuildMeta } from '@/app/lib/server/buildMeta';
 import { isPlainObject, readJsonFile, writeJsonAtomic } from '@/app/lib/server/jsonFile';
+import { listApiConnectors } from '@/app/lib/server/integrations/apiConnectors';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+const YOUTUBE_TOKENS_PATH = path.join(GOOGLE_CREDENTIALS_DIR, 'youtube-tokens.json');
 
 const DEFAULT_ORIGIN = 'http://127.0.0.1:30190';
 
@@ -44,7 +48,14 @@ function resolveHudEnvPath(): string {
 
 function resolveSpineRoot(): string | null {
   const candidate = path.resolve(resolveWorkspaceRoot(), '..', 'spine');
-  return fs.existsSync(path.join(candidate, 'docker-compose.yml')) ? candidate : null;
+  if (
+    fs.existsSync(path.join(candidate, 'docker-compose.yml')) ||
+    fs.existsSync(path.join(candidate, 'native-spine.sh')) ||
+    fs.existsSync(path.join(candidate, 'ctx', 'theia-nerve', 'package.json'))
+  ) {
+    return candidate;
+  }
+  return null;
 }
 
 function maskSecret(val: string): string {
@@ -151,6 +162,46 @@ function getStoredOpenRouterKey(): string {
   );
 }
 
+async function validateYouTubeApiKey(key: string): Promise<{ valid: boolean; detail: string }> {
+  try {
+    const res = await fetch(
+      `https://www.googleapis.com/youtube/v3/videos?part=id&id=dQw4w9WgXcQ&key=${encodeURIComponent(key)}`,
+      { signal: AbortSignal.timeout(4000), cache: 'no-store' },
+    );
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      return { valid: false, detail: `YouTube API rejected key (HTTP ${res.status}). Check YouTube Data API v3 is enabled.` };
+    }
+    if (!res.ok) return { valid: true, detail: `Saved (YouTube check returned HTTP ${res.status})` };
+    return { valid: true, detail: 'Verified with YouTube Data API v3' };
+  } catch {
+    return { valid: true, detail: 'Saved (offline validation skipped)' };
+  }
+}
+
+async function validateDiscordBotToken(token: string): Promise<{ valid: boolean; detail: string }> {
+  try {
+    const res = await fetch('https://discord.com/api/v10/users/@me', {
+      headers: { Authorization: `Bot ${token}` },
+      signal: AbortSignal.timeout(4000),
+      cache: 'no-store',
+    });
+    if (res.status === 401 || res.status === 403) {
+      return { valid: false, detail: `Discord rejected bot token (HTTP ${res.status}).` };
+    }
+    if (!res.ok) return { valid: true, detail: `Saved (Discord check returned HTTP ${res.status})` };
+    const bot = (await res.json().catch(() => ({}))) as { username?: string };
+    return { valid: true, detail: bot.username ? `Verified bot @${bot.username}` : 'Verified Discord bot' };
+  } catch {
+    return { valid: true, detail: 'Saved (offline validation skipped)' };
+  }
+}
+
+function normalizeYouTubePlaylistId(raw: string): string {
+  const trimmed = raw.trim();
+  const listMatch = trimmed.match(/[?&]list=([A-Za-z0-9_-]+)/);
+  return listMatch?.[1] ?? trimmed;
+}
+
 async function probeSpineHealth(): Promise<{ reachable: boolean; openRouterMasked: string }> {
   try {
     const res = await fetch(`${aletheiaOrigin()}/health`, {
@@ -240,15 +291,40 @@ export async function GET() {
   const openaiConfigured = Boolean(
     process.env.OPENAI_API_KEY?.trim() || readEnvValue(hudEnv, 'OPENAI_API_KEY'),
   );
+  const youtubeApiKeyConfigured = Boolean(
+    process.env.YOUTUBE_API_KEY?.trim() || readEnvValue(hudEnv, 'YOUTUBE_API_KEY'),
+  );
+  const youtubeResearchPlaylistId =
+    process.env.YOUTUBE_RESEARCH_PLAYLIST_ID?.trim() ||
+    readEnvValue(hudEnv, 'YOUTUBE_RESEARCH_PLAYLIST_ID') ||
+    '';
+  const discordConfigured = Boolean(
+    process.env.DISCORD_BOT_TOKEN?.trim() || readEnvValue(hudEnv, 'DISCORD_BOT_TOKEN'),
+  );
+  const civitaiConfigured = Boolean(
+    process.env.CIVITAI_API_KEY?.trim() || readEnvValue(hudEnv, 'CIVITAI_API_KEY'),
+  );
+  const runpodConfigured = Boolean(
+    process.env.RUNPOD_API_KEY?.trim() || readEnvValue(hudEnv, 'RUNPOD_API_KEY'),
+  );
 
   return NextResponse.json({
     ok: true,
+    buildInfo: readHudBuildMeta(),
     standalone: process.env.NEXT_PUBLIC_THEIA_STANDALONE === 'true',
     ownerName: process.env.NEXT_PUBLIC_THEIA_OWNER_NAME?.trim() || '',
     spineReachable: spineHealth.reachable,
     openRouterConfigured,
     openRouterMasked,
     googleConfigured: fs.existsSync(GOOGLE_CREDENTIALS_PATH),
+    youtubeApiKeyConfigured,
+    youtubeOAuthConfigured: fs.existsSync(GOOGLE_CREDENTIALS_PATH),
+    youtubeConnected: fs.existsSync(YOUTUBE_TOKENS_PATH),
+    youtubeResearchPlaylistId,
+    discordConfigured,
+    civitaiConfigured,
+    runpodConfigured,
+    apiConnectors: listApiConnectors(),
     homeAssistantConfigured: haConfigured,
     githubConfigured,
     openaiConfigured,
@@ -418,6 +494,36 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  // 6b. Civitai & RunPod API Keys
+  const civitMatch = remaining.match(/^\s*CIVITAI_API_KEY\s*[:=]\s*["']?([^\s"']+)["']?/im);
+  if (civitMatch?.[1]) {
+    const val = civitMatch[1].trim();
+    tokensToRedact.push(val);
+    envUpdates.CIVITAI_API_KEY = val;
+    saved.push({
+      key: 'CIVITAI_API_KEY',
+      label: 'Civitai API Key',
+      masked: maskSecret(val),
+      target: 'hud/.env.local',
+      detail: 'Saved',
+      verified: true,
+    });
+  }
+  const runpodMatch = remaining.match(/^\s*RUNPOD_API_KEY\s*[:=]\s*["']?([^\s"']+)["']?/im);
+  if (runpodMatch?.[1]) {
+    const val = runpodMatch[1].trim();
+    tokensToRedact.push(val);
+    envUpdates.RUNPOD_API_KEY = val;
+    saved.push({
+      key: 'RUNPOD_API_KEY',
+      label: 'RunPod API Key',
+      masked: maskSecret(val),
+      target: 'hud/.env.local',
+      detail: 'Saved',
+      verified: true,
+    });
+  }
+
   // 7. Home Assistant URL & Token
   const haUrlMatch = remaining.match(/^\s*(?:HOME_ASSISTANT_URL|HA_URL)\s*[:=]\s*["']?([^\s"']+)["']?/im);
   if (haUrlMatch?.[1]) {
@@ -461,7 +567,85 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // 9. Owner Name
+  // 9. YouTube Data API v3 Key & Research Playlist ID
+  const ytKeyMatch =
+    remaining.match(/^\s*YOUTUBE_API_KEY\s*[:=]\s*["']?([^\s"']+)["']?/im) ||
+    remaining.match(/\b(AIza[0-9A-Za-z_-]{30,})\b/);
+  if (ytKeyMatch?.[1] ?? ytKeyMatch?.[0]) {
+    const val = (ytKeyMatch[1] ?? ytKeyMatch[0]).trim();
+    tokensToRedact.push(val);
+    const check = await validateYouTubeApiKey(val);
+    envUpdates.YOUTUBE_API_KEY = val;
+    saved.push({
+      key: 'YOUTUBE_API_KEY',
+      label: 'YouTube Data API v3 Key',
+      masked: maskSecret(val),
+      target: 'hud/.env.local',
+      detail: check.detail,
+      verified: check.valid,
+    });
+    if (!check.valid) errors.push(check.detail);
+  }
+
+  const ytPlaylistMatch = remaining.match(/^\s*YOUTUBE_RESEARCH_PLAYLIST_ID\s*[:=]\s*["']?([^\s"']+)["']?/im);
+  if (ytPlaylistMatch?.[1]) {
+    const val = normalizeYouTubePlaylistId(ytPlaylistMatch[1]);
+    envUpdates.YOUTUBE_RESEARCH_PLAYLIST_ID = val;
+    saved.push({
+      key: 'YOUTUBE_RESEARCH_PLAYLIST_ID',
+      label: 'YouTube Research Playlist ID',
+      masked: val,
+      target: 'hud/.env.local',
+      detail: 'Saved',
+      verified: true,
+    });
+  }
+
+  // 10. Discord Official Read-Only Bot Token & IDs
+  const dcTokMatch = remaining.match(/^\s*DISCORD_BOT_TOKEN\s*[:=]\s*["']?([^\s"']+)["']?/im);
+  if (dcTokMatch?.[1]) {
+    const val = dcTokMatch[1].trim();
+    tokensToRedact.push(val);
+    const check = await validateDiscordBotToken(val);
+    envUpdates.DISCORD_BOT_TOKEN = val;
+    saved.push({
+      key: 'DISCORD_BOT_TOKEN',
+      label: 'Discord Read-Only Bot Token',
+      masked: maskSecret(val),
+      target: 'hud/.env.local',
+      detail: check.detail,
+      verified: check.valid,
+    });
+    if (!check.valid) errors.push(check.detail);
+  }
+
+  const dcGuildMatch = remaining.match(/^\s*DISCORD_GUILD_ID\s*[:=]\s*["']?([0-9]{15,22})["']?/im);
+  if (dcGuildMatch?.[1]) {
+    envUpdates.DISCORD_GUILD_ID = dcGuildMatch[1].trim();
+    saved.push({
+      key: 'DISCORD_GUILD_ID',
+      label: 'Discord Guild ID',
+      masked: envUpdates.DISCORD_GUILD_ID,
+      target: 'hud/.env.local',
+      detail: 'Saved',
+      verified: true,
+    });
+  }
+
+  const dcChanMatch = remaining.match(/^\s*DISCORD_CHANNEL_IDS\s*[:=]\s*["']?([0-9,\s]{15,})["']?/im);
+  if (dcChanMatch?.[1]) {
+    envUpdates.DISCORD_CHANNEL_IDS = dcChanMatch[1].replace(/\s+/g, '');
+    saved.push({
+      key: 'DISCORD_CHANNEL_IDS',
+      label: 'Discord Channel IDs',
+      masked: envUpdates.DISCORD_CHANNEL_IDS,
+      target: 'hud/.env.local',
+      detail: 'Saved',
+      verified: true,
+    });
+  }
+
+  // 11. Owner Name
   const nameLineMatch = remaining.match(
     /^\s*(?:OWNER_NAME|NEXT_PUBLIC_THEIA_OWNER_NAME|NAME)\s*[:=]\s*["']?([A-Za-z][A-Za-z0-9 _'-]{0,30})["']?\s*$/im,
   );
@@ -488,7 +672,30 @@ export async function POST(req: NextRequest) {
     if (m) {
       const k = m[1].trim();
       const v = m[2].trim();
-      if (k === 'OPENROUTER_API_KEY' || k === 'GITHUB_TOKEN' || k === 'GH_TOKEN' || k === 'OPENAI_API_KEY' || k === 'BRAVE_API_KEY' || k === 'ELEVENLABS_API_KEY' || k === 'HOME_ASSISTANT_URL' || k === 'HA_URL' || k === 'HOME_ASSISTANT_TOKEN' || k === 'HA_TOKEN' || k === 'ALETHEIA_NTFY_TOPIC' || k === 'NTFY_TOPIC' || k === 'OWNER_NAME' || k === 'NEXT_PUBLIC_THEIA_OWNER_NAME' || k === 'NAME') {
+      if (
+        k === 'OPENROUTER_API_KEY' ||
+        k === 'GITHUB_TOKEN' ||
+        k === 'GH_TOKEN' ||
+        k === 'OPENAI_API_KEY' ||
+        k === 'BRAVE_API_KEY' ||
+        k === 'ELEVENLABS_API_KEY' ||
+        k === 'CIVITAI_API_KEY' ||
+        k === 'RUNPOD_API_KEY' ||
+        k === 'HOME_ASSISTANT_URL' ||
+        k === 'HA_URL' ||
+        k === 'HOME_ASSISTANT_TOKEN' ||
+        k === 'HA_TOKEN' ||
+        k === 'ALETHEIA_NTFY_TOPIC' ||
+        k === 'NTFY_TOPIC' ||
+        k === 'YOUTUBE_API_KEY' ||
+        k === 'YOUTUBE_RESEARCH_PLAYLIST_ID' ||
+        k === 'DISCORD_BOT_TOKEN' ||
+        k === 'DISCORD_GUILD_ID' ||
+        k === 'DISCORD_CHANNEL_IDS' ||
+        k === 'OWNER_NAME' ||
+        k === 'NEXT_PUBLIC_THEIA_OWNER_NAME' ||
+        k === 'NAME'
+      ) {
         continue;
       }
       if (!PROTECTED_ENV_KEYS.has(k) && /_(API_KEY|TOKEN|SECRET|KEY|URL)$/.test(k)) {
@@ -505,7 +712,7 @@ export async function POST(req: NextRequest) {
         continue;
       }
     }
-    if (/^\s*(?:OPENROUTER_API_KEY|GITHUB_TOKEN|GH_TOKEN|OPENAI_API_KEY|BRAVE_API_KEY|ELEVENLABS_API_KEY|HOME_ASSISTANT_URL|HA_URL|HOME_ASSISTANT_TOKEN|HA_TOKEN|ALETHEIA_NTFY_TOPIC|NTFY_TOPIC|OWNER_NAME|NEXT_PUBLIC_THEIA_OWNER_NAME|NAME)\s*[:=]/im.test(line)) {
+    if (/^\s*(?:OPENROUTER_API_KEY|GITHUB_TOKEN|GH_TOKEN|OPENAI_API_KEY|BRAVE_API_KEY|ELEVENLABS_API_KEY|CIVITAI_API_KEY|RUNPOD_API_KEY|HOME_ASSISTANT_URL|HA_URL|HOME_ASSISTANT_TOKEN|HA_TOKEN|ALETHEIA_NTFY_TOPIC|NTFY_TOPIC|OWNER_NAME|NEXT_PUBLIC_THEIA_OWNER_NAME|NAME)\s*[:=]/im.test(line)) {
       continue;
     }
     keptLines.push(line);
@@ -526,11 +733,14 @@ export async function POST(req: NextRequest) {
         const health = await probeSpineHealth();
         if (health.reachable) {
           try {
-            const proc = spawn('docker', ['restart', 'aletheia-spine'], {
-              detached: true,
-              stdio: 'ignore',
-              windowsHide: true,
-            });
+            const nativeReload = path.join(spineRoot, 'reload-spine.sh');
+            const proc = fs.existsSync(nativeReload)
+              ? spawn('bash', [nativeReload], { detached: true, stdio: 'ignore' })
+              : spawn('docker', ['restart', 'aletheia-spine'], {
+                  detached: true,
+                  stdio: 'ignore',
+                  windowsHide: true,
+                });
             proc.unref();
             if (envUpdates.OPENROUTER_API_KEY) {
               for (let i = 0; i < 6; i++) {

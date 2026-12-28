@@ -167,10 +167,10 @@ describe('aletheia-harness', () => {
     expect(checkServerCommandSafety('reboot').ok).toBe(false);
     expect(checkServerCommandSafety('cat /srv/aletheia/config/.env').ok).toBe(false);
     expect(checkServerCommandSafety('ls /srv/aletheia/benchmark').ok).toBe(false);
-    expect(checkServerCommandSafety('rm /srv/aletheia/vault/ALETHEIORAMA/MyNote.md').ok).toBe(false);
-    expect(checkServerCommandSafety('ls /srv/aletheia/vault/ALETHEIORAMA').ok).toBe(true);
-    expect(checkServerCommandSafety('cd /srv/aletheia/vault/ALETHEIORAMA/Papers 2>/dev/null || ls /srv/aletheia/vault/ALETHEIORAMA').ok).toBe(true);
-    expect(checkServerCommandSafety('echo x > /srv/aletheia/vault/ALETHEIORAMA/Papers/test.md 2>/dev/null').ok).toBe(false);
+    expect(checkServerCommandSafety('rm /srv/aletheia/vault/THEIA-Vault/MyNote.md').ok).toBe(false);
+    expect(checkServerCommandSafety('ls /srv/aletheia/vault/THEIA-Vault').ok).toBe(true);
+    expect(checkServerCommandSafety('cd /srv/aletheia/vault/THEIA-Vault/Papers 2>/dev/null || ls /srv/aletheia/vault/THEIA-Vault').ok).toBe(true);
+    expect(checkServerCommandSafety('echo x > /srv/aletheia/vault/THEIA-Vault/Papers/test.md 2>/dev/null').ok).toBe(false);
     expect(checkServerCommandSafety('python3 --version').ok).toBe(true);
   });
 

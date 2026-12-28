@@ -150,7 +150,7 @@ export async function POST(req: NextRequest) {
     codeSnippet ? `\nRelevant Remotion code:\n${codeSnippet}` : '',
   ].filter(Boolean).join('\n');
 
-  const visionModel = process.env.JARVIS_STUDIO_VISION_MODEL?.trim() || 'google/gemini-3.8-flash';
+  const visionModel = process.env.JARVIS_STUDIO_VISION_MODEL?.trim() || 'qwen/qwen4-max';
   const fallbackModel = 'qwen/qwen4-35b-a3b';
 
   let result: { observation: string; remotionFix: string } | null = null;

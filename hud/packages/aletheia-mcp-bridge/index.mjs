@@ -293,7 +293,7 @@ const TOOLS = [
   {
     name: 'aletheia_journal_add',
     description:
-      'Structure and save a Voice Journal / Diary entry to Obsidian (ALETHEIORAMA/Journal/YYYY-MM-DD.md in Pacific/Auckland time) via aletheia-server.',
+      'Structure and save a Voice Journal / Diary entry to Obsidian (THEIA-Vault/Journal/YYYY-MM-DD.md in Pacific/Auckland time) via aletheia-server.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -321,13 +321,13 @@ const TOOLS = [
   {
     name: 'aletheia_vault_search',
     description:
-      'Search the Obsidian vault ALETHEIORAMA (Papers 1-11, Debby Research/, Sources/, _theia-memory/) on aletheia-server via QMD/FTS before answering philosophical, theological, or Debby research questions.',
+      'Search the Obsidian vault THEIA-Vault (Papers 1-11, Debby Research/, Sources/, _theia-memory/) on aletheia-server via QMD/FTS before answering philosophical, theological, or Debby research questions.',
     inputSchema: {
       type: 'object',
       properties: {
         query: {
           type: 'string',
-          description: 'Keywords, paper title, theologian, concept, or claim to look up in ALETHEIORAMA.',
+          description: 'Keywords, paper title, theologian, concept, or claim to look up in THEIA-Vault.',
         },
         limit: {
           type: 'number',

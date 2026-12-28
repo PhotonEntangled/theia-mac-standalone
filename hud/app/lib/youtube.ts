@@ -6,12 +6,19 @@ export type YouTubeVideo = {
   views: string | null;
   published: string | null;
   live: boolean;
+  description?: string;
+  playlistItemId?: string;
+  ingested?: boolean;
+  vaultFile?: string;
 };
 
 /** What Jarvis asks the YouTube page to do. `play` with a query plays the top result. */
 export type YouTubeCommand =
   | { type: 'search'; query: string }
   | { type: 'play'; query?: string; url?: string }
+  | { type: 'open_research' }
+  | { type: 'open_discord' }
+  | { type: 'pull_transcript'; videoId?: string }
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'stop' };

@@ -1580,7 +1580,7 @@ export function MobileHudDeck({
                 rows={3}
                 value={journalRawText}
                 onChange={(e) => setJournalRawText(e.target.value)}
-                placeholder="Dictate or jot down raw thoughts — DeepSeek V4.1 Flash structures & appends to ALETHEIORAMA/Journal/YYYY-MM-DD.md..."
+                placeholder="Dictate or jot down raw thoughts — DeepSeek V4.1 Flash structures & appends to THEIA-Vault/Journal/YYYY-MM-DD.md..."
                 data-testid="hud-journal-input"
                 className="w-full resize-none rounded-md border border-[#cbd5e1]/15 bg-[#12141c] px-2.5 py-2 text-[0.8rem] text-[#f8fafc] placeholder-[#cbd5e1]/40 focus:border-[#dc2626] focus:outline-none"
               />

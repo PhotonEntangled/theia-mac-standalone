@@ -48,6 +48,7 @@ export const ALETHEIA_BYOK_MODELS = [
   'qwen/qwen4-35b-a3b',
   'z-ai/glm-5.3-flash',
   'z-ai/glm-5.3-prime',
+  'z-ai/glm-5.4',
   'qwen/qwen4-max',
   'xiaomi/mimo-v2.6-pro',
   'google/gemini-3.8-flash',
@@ -92,7 +93,7 @@ export const MODELS = {
   },
   /** Looking at pictures, screens and 3D previews. */
   vision: {
-    id: env('vision', OWNER_MODE ? 'google/gemini-3.8-flash' : 'gpt-6.1-terra'),
+    id: env('vision', OWNER_MODE ? 'qwen/qwen4-max' : 'gpt-6.1-terra'),
     effort: 'low',
     fallback: OWNER_MODE ? 'xiaomi/mimo-v2.6-pro' : 'gpt-4.1',
   },
@@ -146,8 +147,8 @@ export const IMAGE_MODELS = {
 
 /** The agent that works on the computer: precise at clicking, escalates to sol when stuck. */
 export const AGENT_MODELS = {
-  primary: process.env.JARVIS_AGENT_MODEL?.trim() || 'gpt-6.1-terra',
-  escalation: process.env.JARVIS_AGENT_ESCALATION_MODEL?.trim() || 'gpt-6.1-sol',
+  primary: process.env.JARVIS_AGENT_MODEL?.trim() || (OWNER_MODE ? 'qwen/qwen4-max' : 'gpt-6.1-terra'),
+  escalation: process.env.JARVIS_AGENT_ESCALATION_MODEL?.trim() || (OWNER_MODE ? 'z-ai/glm-5.3-prime' : 'gpt-6.1-sol'),
 };
 
 /** Dollars per million tokens, for estimating what a task has cost. The account server prices the real thing. */
@@ -158,6 +159,7 @@ const PRICES: Record<string, { input: number; cached: number; output: number }> 
   'qwen/qwen4-35b-a3b': { input: 0.024, cached: 0.0012, output: 0.144 },
   'z-ai/glm-5.3-flash': { input: 0.105, cached: 0.02, output: 0.34 },
   'z-ai/glm-5.3-prime': { input: 1.68, cached: 0.336, output: 5.28 },
+  'z-ai/glm-5.4': { input: 1.4, cached: 0.14, output: 4.4 },
   'qwen/qwen4-max': { input: 1.425, cached: 0.0713, output: 4.275 },
   'xiaomi/mimo-v2.6-pro': { input: 0.44, cached: 0.044, output: 0.87 },
   'google/gemini-3.8-flash': { input: 0.825, cached: 0.083, output: 4.125 },

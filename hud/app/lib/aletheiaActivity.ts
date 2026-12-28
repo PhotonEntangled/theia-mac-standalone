@@ -23,6 +23,7 @@ function announceFactoryEvent(
   title: string,
   spokenPrompt: string,
   level: 'success' | 'warn' | 'info' = 'info',
+  spokenLine?: string,
 ): void {
   if (typeof window === 'undefined') return;
   const now = Date.now();
@@ -36,7 +37,11 @@ function announceFactoryEvent(
     }
   }
   notify('THEIA Factory', title, level, 9000);
-  window.dispatchEvent(new CustomEvent('jarvis:announce', { detail: { text: spokenPrompt } }));
+  window.dispatchEvent(
+    new CustomEvent('jarvis:announce', {
+      detail: { text: spokenPrompt, spokenLine: spokenLine || title },
+    }),
+  );
 }
 
 const POLL_MS = 20_000;
@@ -226,8 +231,29 @@ function handleServerNotification(raw: unknown): void {
     emitAgentActivity({ kind: 'todo-sync', phase: 'changed', id, label, title });
   } else if (kind === 'memory_distilled') {
     emitAgentActivity({ kind: 'memory-sync', phase: 'changed', id, label, title });
-  } else if (kind === 'thread_updated') {
-    emitAgentActivity({ kind: 'thread-update', phase: 'changed', id, label, title });
+  } else if (kind === 'thread_updated' || kind === 'pod_completed' || kind === 'swarm_completed') {
+    const detailText = typeof item.body === 'string' ? item.body : undefined;
+    emitAgentActivity({
+      kind: 'thread-update',
+      phase: 'changed',
+      id,
+      taskId,
+      label,
+      title,
+      detail: detailText,
+      ok: kind === 'pod_completed' || kind === 'swarm_completed' ? true : undefined,
+    });
+    if (kind === 'pod_completed' || kind === 'swarm_completed') {
+      announceFactoryEvent(
+        `swarm:${taskId || id}:completed`,
+        title,
+        `${kind === 'swarm_completed' ? 'Swarm' : 'Pod'} completed: "${title}". Give Ezra a crisp one-sentence spoken heads-up.`,
+        'success',
+      );
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('aletheia:thread-updated', { detail: item }));
+    }
   } else {
     emitAgentActivity({ kind: 'server-agent', phase: 'step', id, taskId, label, title });
   }
@@ -243,6 +269,62 @@ export function startAletheiaActivityWatch(): () => void {
       sse = new EventSource('/api/aletheia/events');
       sse.addEventListener('aletheia.notification', (ev) => {
         handleServerNotification((ev as MessageEvent).data);
+      });
+      const forwardStream = (kind: 'chat' | 'agent' | 'proactive', rawData: unknown) => {
+        const raw = parseJson(rawData);
+        const data = raw.data ? parseJson(raw.data) : raw;
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('aletheia:stream', { detail: { kind, payload: data } }));
+        }
+        if (kind === 'agent' && data.stream === 'tool') {
+          const toolData = parseJson(data.data);
+          const phase = toolData.phase === 'end' ? (toolData.ok === false ? 'failed' : 'finished') : 'started';
+          const rawTool = String(toolData.name ?? 'Server Tool').replaceAll('_', ' ');
+          emitAgentActivity({
+            kind: 'server-agent',
+            phase,
+            id: String(toolData.callId ?? `srvtool:${++eventSeq}`),
+            taskId: 'spine-live',
+            label: 'THEIA Spine',
+            title: rawTool,
+            ok: phase === 'finished' ? true : phase === 'failed' ? false : undefined,
+          });
+        }
+      };
+      sse.addEventListener('aletheia.stream.chat', (ev) => forwardStream('chat', (ev as MessageEvent).data));
+      sse.addEventListener('aletheia.stream.agent', (ev) => forwardStream('agent', (ev as MessageEvent).data));
+      sse.addEventListener('aletheia.stream.proactive', (ev) => forwardStream('proactive', (ev as MessageEvent).data));
+      sse.addEventListener('aletheia.tool_activity', (ev) => {
+        const raw = parseJson((ev as MessageEvent).data);
+        const data = raw.data ? parseJson(raw.data) : raw;
+        const rawPhase = String(data.phase ?? 'started');
+        const phase: 'started' | 'finished' | 'failed' =
+          rawPhase === 'finished' ? 'finished' : rawPhase === 'failed' ? 'failed' : 'started';
+        const rawTool = String(data.tool ?? 'Server Tool').replaceAll('_', ' ');
+        const rawDetail = typeof data.detail === 'string' && data.detail.trim() ? data.detail.trim() : '';
+        const liveTitle = rawDetail && rawDetail !== rawTool ? `${rawTool}: ${rawDetail}` : rawTool;
+        emitAgentActivity({
+          kind: 'server-agent',
+          phase,
+          id: String(data.id ?? `srvtool:${++eventSeq}`),
+          taskId: 'spine-live',
+          label: typeof data.agent === 'string' ? data.agent : 'THEIA Spine',
+          title: liveTitle,
+          detail: rawDetail || undefined,
+          ok: phase === 'finished' ? true : phase === 'failed' ? false : undefined,
+        });
+      });
+      sse.addEventListener('team_comm', (ev) => {
+        const raw = parseJson((ev as MessageEvent).data);
+        const data = raw.data ? parseJson(raw.data) : raw;
+        emitAgentActivity({
+          kind: 'server-agent',
+          phase: 'step',
+          id: String(data.id ?? `comm:${++eventSeq}`),
+          taskId: typeof data.taskId === 'string' ? data.taskId : undefined,
+          label: typeof data.fromAgent === 'string' ? data.fromAgent : 'Coordinator',
+          title: String(data.summary ?? 'Team handoff'),
+        });
       });
       sse.addEventListener('memory.changed', (ev) => {
         const data = parseJson((ev as MessageEvent).data);

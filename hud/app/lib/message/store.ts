@@ -16,10 +16,13 @@
  */
 
 import { getMemoryAccountId } from '../functions';
-import { liveContext, logTurn, priorConversation } from '../liveContext';
+import { hydrateHudFromSpine, liveContext, logTurn, priorConversation } from '../liveContext';
 import { outOfRounds, outOfRoundsLine } from '../roundBudget';
+import { isProviderStreamFault, isUnfulfilledActionClaim, parseToolArgumentsSafe } from '../voiceGuard';
 import { resolveToolSource, type ToolIcon } from '../../components/fx/ToolActivity';
 import { beginTextTool, setMessageSink, whenTextBridge } from './bridge';
+import { computeLocalRollback } from './rollback';
+import type { ComposerSendPayload, UserMessageAttachment } from '../multimodalFormat';
 
 // ── Shapes ──────────────────────────────────────────────────────────────────
 
@@ -59,7 +62,7 @@ export interface ActionItem {
 }
 
 export type MessageItem =
-  | { id: string; kind: 'user'; text: string; at: number }
+  | { id: string; kind: 'user'; text: string; attachments?: UserMessageAttachment[]; at: number }
   | { id: string; kind: 'jarvis'; text: string; at: number; streaming?: boolean }
   | ActionItem
   | { id: string; kind: 'coding'; session: string; at: number }
@@ -87,7 +90,7 @@ export interface ConversationSummary {
 
 const MAX_TOOL_RESULT_CHARS = 24_000;
 const KEEP_MESSAGES = 70;
-const KEEP_IMAGES = 2;
+const KEEP_IMAGES = 4;
 const NEW_TITLE = 'New message';
 
 const TEXT_MODE =
@@ -159,11 +162,100 @@ export function loadList(): Promise<void> {
       const known = new Set(summaries.map((s) => s.id));
       summaries = [...summaries, ...(data.conversations ?? []).filter((s) => !known.has(s.id))].sort((a, b) => b.updatedAt - a.updatedAt);
     } catch { /* an empty list; conversations made now are still kept */ }
+    await syncUnifiedLiveThread();
     listLoaded = true;
     listLoading = null;
     changed();
   })();
   return listLoading;
+}
+
+const LIVE_THREAD_ID = 'live';
+
+function mirrorHudMessage(role: 'user' | 'assistant', text: string, id?: string): void {
+  const clean = text.trim();
+  if (!clean || typeof window === 'undefined') return;
+  void fetch('/api/aletheia/hud-thread', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role, text: clean, ts: Date.now(), ...(id ? { id } : {}) }),
+  }).catch(() => { /* best-effort mirror to spine */ });
+}
+
+/** Hydrates the pinned cross-channel "THEIA Live (Unified)" thread from the spine without wiping active local turns. */
+export async function syncUnifiedLiveThread(): Promise<Conversation | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const existing = open.get(LIVE_THREAD_ID);
+    if (busy.has(LIVE_THREAD_ID) || existing?.items.some((i) => i.kind === 'jarvis' && i.streaming)) {
+      return existing ?? null;
+    }
+    const res = await fetch('/api/aletheia/hud-thread', { cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      messages?: Array<{ id?: string; role?: string; text?: string; ts?: number }>;
+    };
+    const remote = Array.isArray(data.messages) ? data.messages : [];
+    const items: MessageItem[] = remote
+      .filter((m) => typeof m.text === 'string' && m.text.trim().length > 0)
+      .map((m, idx) => ({
+        id: m.id || `live_${idx}_${m.ts ?? 0}`,
+        kind: m.role === 'assistant' ? ('jarvis' as const) : ('user' as const),
+        text: String(m.text).trim(),
+        at: typeof m.ts === 'number' && m.ts > 0 ? m.ts : Date.now(),
+      }));
+    const lastTs = items.length > 0 ? items[items.length - 1].at : Date.now();
+    let conv: Conversation;
+    if (existing) {
+      const seenIds = new Set(existing.items.map((i) => i.id));
+      const recentSigs = new Set(
+        existing.items
+          .slice(-20)
+          .filter((i): i is Extract<MessageItem, { kind: 'user' }> | Extract<MessageItem, { kind: 'jarvis' }> => i.kind === 'user' || i.kind === 'jarvis')
+          .map((i) => `${i.kind}:${i.text.trim()}`),
+      );
+      const addedItems = items.filter((it) => (it.kind === 'user' || it.kind === 'jarvis') && !seenIds.has(it.id) && !recentSigs.has(`${it.kind}:${it.text}`));
+      const addedHistory: ChatMessage[] = addedItems.map((it) => ({
+        role: it.kind === 'jarvis' ? ('assistant' as const) : ('user' as const),
+        content: it.kind === 'jarvis' || it.kind === 'user' ? it.text : '',
+      }));
+      conv = {
+        ...existing,
+        items: addedItems.length > 0 ? [...existing.items, ...addedItems] : existing.items,
+        history: addedHistory.length > 0 ? [...existing.history, ...addedHistory] : existing.history,
+        updatedAt: Math.max(existing.updatedAt, lastTs),
+        pinned: true,
+      };
+    } else {
+      const history: ChatMessage[] = items.map((it) => ({
+        role: it.kind === 'jarvis' ? ('assistant' as const) : ('user' as const),
+        content: it.kind === 'jarvis' || it.kind === 'user' ? it.text : '',
+      }));
+      conv = {
+        id: LIVE_THREAD_ID,
+        title: 'THEIA Live (Unified)',
+        titled: true,
+        pinned: true,
+        createdAt: items[0]?.at ?? Date.now(),
+        updatedAt: lastTs,
+        items,
+        history,
+      };
+    }
+    open.set(LIVE_THREAD_ID, conv);
+    summarise(conv);
+    changed();
+    return conv;
+  } catch {
+    return null;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('aletheia:thread-updated', () => {
+    void syncUnifiedLiveThread();
+    void hydrateHudFromSpine(getMemoryAccountId());
+  });
 }
 
 export function loadConversation(id: string): Promise<Conversation | null> {
@@ -271,17 +363,33 @@ export function deleteConversation(id: string): void {
 
 // ── Talking ─────────────────────────────────────────────────────────────────
 
-/** Sends what the user typed. Replies run one after another within a conversation. */
-export function send(id: string, text: string): void {
+/** Sends what the user typed (and optional images/attachments). Replies run one after another within a conversation. */
+export function send(id: string, text: string, payload?: ComposerSendPayload): void {
   const clean = text.trim();
+  const images = (payload?.images ?? []).filter((img) => typeof img?.dataUrl === 'string' && img.dataUrl.startsWith('data:image/'));
+  const attachments = payload?.attachments ?? [];
   const c = open.get(id);
-  if (!clean || !c) return;
-  c.items.push({ id: newId('u'), kind: 'user', text: clean, at: Date.now() });
+  if ((!clean && images.length === 0 && attachments.length === 0) || !c) return;
+  const displayText = clean || (attachments.length > 0 ? 'Attached files.' : 'Attached image.');
+  c.items.push({
+    id: newId('u'),
+    kind: 'user',
+    text: displayText,
+    ...(attachments.length > 0 ? { attachments } : {}),
+    at: Date.now(),
+  });
   c.updatedAt = Date.now();
-  logTurn(getMemoryAccountId(), 'user', clean);
+  logTurn(getMemoryAccountId(), 'user', displayText);
   save(c);
   changed();
-  enqueue(c, { role: 'user', content: clean }, clean);
+  const msgContent: ChatMessage['content'] =
+    images.length > 0
+      ? [
+          { type: 'text', text: displayText },
+          ...images.map((img): ContentPart => ({ type: 'image_url', image_url: { url: img.dataUrl } })),
+        ]
+      : displayText;
+  enqueue(c, { role: 'user', content: msgContent }, displayText);
 }
 
 export function stop(id: string): void {
@@ -289,6 +397,20 @@ export function stop(id: string): void {
   if (!run) return;
   run.stopped = true;
   run.abort.abort();
+}
+
+export function rollbackConversation(id: string, itemId: string): string | null {
+  const c = open.get(id);
+  if (!c) return null;
+  stop(id);
+  const res = computeLocalRollback(c.items, c.history, itemId);
+  if (!res.ok) return null;
+  c.items = res.items;
+  c.history = res.history;
+  c.updatedAt = Date.now();
+  save(c, true);
+  changed();
+  return res.restoredPrompt;
 }
 
 function enqueue(c: Conversation, message: ChatMessage, said: string): void {
@@ -339,22 +461,39 @@ function wire(system: string, prior: string | null, history: ChatMessage[], note
   ];
 }
 
-interface Turn { text: string; toolCalls: ToolCall[] }
+interface Turn {
+  text: string;
+  toolCalls: ToolCall[];
+  finishReason: string | null;
+  model: string | null;
+  tier: string | null;
+  jevChoice: string | null;
+}
 
 /** One streamed model call. Fills `item` as the words arrive. */
-async function think(messages: ChatMessage[], tools: unknown[], signal: AbortSignal, onText: (delta: string) => void): Promise<Turn> {
+async function think(
+  messages: ChatMessage[],
+  tools: unknown[],
+  signal: AbortSignal,
+  onText: (delta: string) => void,
+  speed: 'auto' | 'reasoning' | 'fallback' = 'auto',
+): Promise<Turn> {
   const res = await fetch('/api/voice/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages, tools, mode: 'text' }),
+    body: JSON.stringify({ messages, tools, mode: 'text', speed }),
     signal,
   });
   if (!res.ok || !res.body) {
     const detail = (await res.json().catch(() => null)) as { error?: string } | null;
     throw new Error(detail?.error ?? `Jarvis could not reply (HTTP ${res.status}).`);
   }
+  const model = res.headers.get('X-Aletheia-Model');
+  const tier = res.headers.get('X-Aletheia-Tier');
+  const jevChoice = res.headers.get('X-Aletheia-Jev-Choice');
   const calls: ToolCall[] = [];
   let text = '';
+  let finishReason: string | null = null;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffered = '';
@@ -370,12 +509,19 @@ async function think(messages: ChatMessage[], tools: unknown[], signal: AbortSig
       const data = line.slice(5).trim();
       if (!data || data === '[DONE]') continue;
       let chunk: {
-        choices?: Array<{ delta?: { content?: string | null; tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }> } }>;
+        choices?: Array<{
+          finish_reason?: string | null;
+          delta?: { content?: string | null; tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }> };
+        }>;
         error?: { message?: string };
       };
       try { chunk = JSON.parse(data); } catch { continue; }
       if (chunk.error?.message) throw new Error(chunk.error.message);
-      const delta = chunk.choices?.[0]?.delta;
+      const choice = chunk.choices?.[0];
+      if (typeof choice?.finish_reason === 'string' && choice.finish_reason.trim()) {
+        finishReason = choice.finish_reason.trim();
+      }
+      const delta = choice?.delta;
       if (!delta) continue;
       if (delta.content) {
         text += delta.content;
@@ -390,7 +536,14 @@ async function think(messages: ChatMessage[], tools: unknown[], signal: AbortSig
       }
     }
   }
-  return { text: text.trim(), toolCalls: calls.filter((call) => call && call.id && call.function.name) };
+  return {
+    text: text.trim(),
+    toolCalls: calls.filter((call) => call && call.id && call.function.name),
+    finishReason,
+    model,
+    tier,
+    jevChoice,
+  };
 }
 
 async function run(c: Conversation, message: ChatMessage, said: string): Promise<void> {
@@ -422,9 +575,15 @@ async function run(c: Conversation, message: ChatMessage, said: string): Promise
     if (c.history.length === 0) priors.set(c.id, priorConversation(getMemoryAccountId()));
     const prior = priors.get(c.id) ?? null;
     c.history.push(message);
+    if (c.id === LIVE_THREAD_ID && said.trim()) {
+      mirrorHudMessage('user', said);
+    }
 
     let note = '';
     try { note = await liveContext(getMemoryAccountId(), said); } catch { note = ''; }
+
+    let recoveryNudges = 0;
+    let speedOverride: 'auto' | 'reasoning' | 'fallback' = 'auto';
 
     for (let round = 0; ; round++) {
       if (state.stopped) break;
@@ -447,7 +606,7 @@ async function run(c: Conversation, message: ChatMessage, said: string): Promise
           }
           current.text += delta;
           changed();
-        });
+        }, speedOverride);
       } catch (err) {
         if (state.stopped) {
           // Keep what he had written so far, in the history too.
@@ -459,6 +618,21 @@ async function run(c: Conversation, message: ChatMessage, said: string): Promise
       }
       const shown = current as Extract<MessageItem, { kind: 'jarvis' }> | null;
       if (shown) { shown.streaming = false; shown.text = turn.text || shown.text; }
+
+      if (turn.toolCalls.length === 0 && isProviderStreamFault(turn.finishReason, turn.text, 0)) {
+        if (shown && !shown.text.trim()) {
+          const idx = c.items.indexOf(shown);
+          if (idx >= 0) c.items.splice(idx, 1);
+        }
+        if (recoveryNudges < 1) {
+          recoveryNudges += 1;
+          speedOverride = 'fallback';
+          continue;
+        }
+        fail('The upstream model dropped the stream twice. Please retry.');
+        break;
+      }
+
       if (turn.text) lastSaid = turn.text;
 
       c.history.push({
@@ -467,14 +641,36 @@ async function run(c: Conversation, message: ChatMessage, said: string): Promise
         ...(turn.toolCalls.length > 0 ? { tool_calls: turn.toolCalls } : {}),
       });
       changed();
-      if (turn.toolCalls.length === 0) break;
+      if (turn.toolCalls.length === 0) {
+        if (turn.finishReason === 'length' && recoveryNudges < 1) {
+          recoveryNudges += 1;
+          speedOverride = 'reasoning';
+          c.history.push({
+            role: 'system',
+            content:
+              'Your previous reply was truncated at the output token limit before completing any tool call. Execute the required tool call immediately without narrating, or keep the written output concise.',
+          });
+          continue;
+        }
+        if (isUnfulfilledActionClaim(turn.text) && recoveryNudges < 1) {
+          recoveryNudges += 1;
+          speedOverride = 'reasoning';
+          c.history.push({
+            role: 'system',
+            content:
+              'You claimed in text that you are performing an action, but you emitted zero tool calls. Invoke the required tool now, or state plainly what is blocking you.',
+          });
+          continue;
+        }
+        break;
+      }
 
       // Every call gets an answer in the history, even if the user stops him
       // halfway: the model rejects a tool call that has no result.
       const images: string[] = [];
       for (const call of turn.toolCalls) {
-        let args: Record<string, unknown> = {};
-        try { args = JSON.parse(call.function.arguments || '{}') as Record<string, unknown>; } catch { /* no arguments */ }
+        const parsedArgs = parseToolArgumentsSafe(call.function.arguments || '{}');
+        const args: Record<string, unknown> = parsedArgs.ok ? parsedArgs.args : {};
         const source = resolveToolSource({
           id: call.id, phase: 'start', name: call.function.name,
           toolkit: typeof args.toolkit === 'string' ? args.toolkit : undefined,
@@ -490,6 +686,12 @@ async function run(c: Conversation, message: ChatMessage, said: string): Promise
           step.state = 'failed';
           step.error = 'Stopped before it ran.';
           c.items.push(step);
+        } else if (!parsedArgs.ok) {
+          result = { error: parsedArgs.error };
+          step.state = 'failed';
+          step.error = parsedArgs.error.slice(0, 300);
+          c.items.push(step);
+          changed();
         } else {
           c.items.push(step);
           changed();
@@ -539,7 +741,12 @@ async function run(c: Conversation, message: ChatMessage, said: string): Promise
     if (shown) shown.streaming = false;
     busy.delete(c.id);
     c.updatedAt = Date.now();
-    if (lastSaid) logTurn(getMemoryAccountId(), 'jarvis', lastSaid);
+    if (lastSaid) {
+      logTurn(getMemoryAccountId(), 'jarvis', lastSaid);
+      if (c.id === LIVE_THREAD_ID) {
+        mirrorHudMessage('assistant', lastSaid);
+      }
+    }
     if (open.has(c.id)) {
       save(c);
       if (!c.titled && lastSaid) void nameIt(c);

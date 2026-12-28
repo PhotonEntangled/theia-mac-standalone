@@ -170,9 +170,9 @@ describe('Dream Factory ZTE (L0 Dry-Run + 4 Google RSI SIM Upgrades)', () => {
     const dir = makeTmpDir('df-sim-');
     const simDb = path.join(dir, 'dream-sim.sqlite');
 
-    // Never allow SQLite inside ALETHEIORAMA
+    // Never allow SQLite inside THEIA-Vault
     expect(() =>
-      assertSqliteOutsideVault('/srv/aletheia/vault/ALETHEIORAMA/dream-sim.sqlite'),
+      assertSqliteOutsideVault('/srv/aletheia/vault/THEIA-Vault/dream-sim.sqlite'),
     ).toThrow(/CONSTITUTION_STORAGE_VIOLATION/);
 
     // Banned models rejected

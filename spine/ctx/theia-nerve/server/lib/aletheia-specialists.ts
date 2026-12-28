@@ -102,7 +102,7 @@ const NON_TRADIES_MODE_TOKENS = [
   'kurzgesagt',
   'dark-factory',
   'dark_factory',
-  'aletheiorama',
+  'THEIA-Vault',
   'journal',
   'personal',
   'founder',

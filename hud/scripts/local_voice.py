@@ -242,6 +242,44 @@ class Voice(Part):
         self._kokoro = None
         self._kokoro_voices: set[str] = set()
         self._kokoro_voice = DEFAULT_KOKORO_VOICE
+        self._cue_cache: list[tuple[str, str, int]] = []
+        self._cue_idx = 0
+
+    BACKCHANNEL_CUES = (
+        "Take your time.",
+        "I'll let you finish your thoughts.",
+        "Still with you.",
+        "Go on when you're ready.",
+    )
+
+    def warm_cues(self) -> None:
+        if MOCK or self._kokoro is None or self._cue_cache:
+            return
+        with self._lock:
+            for phrase in self.BACKCHANNEL_CUES:
+                try:
+                    samples, sr = self._kokoro.create(phrase, voice=self._kokoro_voice, speed=1.0, lang="en-us")
+                    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+                    self._cue_cache.append((phrase, pcm16_b64(arr), int(sr or self.sr)))
+                except Exception as err:  # noqa: BLE001
+                    log(f"voice: cue warm failed for {phrase!r}: {err}")
+
+    def next_cue(self, requested: str | None = None) -> tuple[str, str, int] | None:
+        if MOCK:
+            phrase = requested or self.BACKCHANNEL_CUES[0]
+            return phrase, pcm16_b64(_mock_wave(0.45)), 24000
+        if not self._cue_cache:
+            self.warm_cues()
+        if not self._cue_cache:
+            return None
+        if requested:
+            low = requested.strip().lower()
+            for item in self._cue_cache:
+                if item[0].lower() == low:
+                    return item
+        item = self._cue_cache[self._cue_idx % len(self._cue_cache)]
+        self._cue_idx += 1
+        return item
 
     def _resolve_kokoro_voice(self, name: str) -> str:
         key = re.sub(r"[^a-z0-9_-]", "", str(name).lower())[:32]
@@ -296,7 +334,8 @@ class Voice(Part):
                 self.voice_name = self._wanted
                 self.seconds_per_char = 0.058
                 self.detail = f"Kokoro-82M ({self._kokoro_voice} · {active_prov.replace('ExecutionProvider', '')})"
-                log(f"voice: Kokoro-82M ready with {self._kokoro_voice} on {active_prov} ({len(self._kokoro_voices)} voices)")
+                self.warm_cues()
+                log(f"voice: Kokoro-82M ready with {self._kokoro_voice} on {active_prov} ({len(self._kokoro_voices)} voices, {len(self._cue_cache)} cues)")
                 return
             except Exception as err:  # noqa: BLE001
                 self._kokoro = None
@@ -691,14 +730,14 @@ class Hub:
     # Joining a sentence to the half before it (see _frame) is only for someone who paused
     # for breath. A room that never goes quiet must not put off being heard for ever.
     JOIN_WITHIN_MS = 1_500      # the next words must start this soon after the last ones ended
-    JOIN_AT_MOST = 1            # halves joined in a row before one is let through
+    JOIN_AT_MOST = 3            # halves joined in a row before one is let through
     JOIN_UP_TO_MS = 20_000      # audio held back, in total
     STUCK_AFTER_S = 45
 
     def __init__(self) -> None:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.listeners: set[asyncio.Queue] = set()
-        self.settings = {"pause_ms": 600, "interruptions": True, "muted": False, "hearing": "accurate"}
+        self.settings = {"pause_ms": 850, "interruptions": True, "muted": False, "hearing": "accurate"}
         self.busy = False                    # the window says Jarvis is thinking or audio is playing
         # speaking
         self._cancel = threading.Event()     # replaced every time speech is stopped
@@ -890,10 +929,16 @@ class Hub:
         if not text:
             self.emit({"type": "nothing_heard"})
             return
+        floats = audio.astype(np.float32) / 32768.0
+        rms = float(np.sqrt(np.mean(floats * floats))) if len(floats) else 0.0
+        rms_db = round(float(20.0 * np.log10(max(rms, 1e-6))), 1)
+        peak = round(float(np.max(np.abs(floats))) if len(floats) else 0.0, 3)
+        speech_ms = round(len(audio) * 1000 / MIC_RATE)
         self.emit({
             "type": "heard", "id": number, "text": text,
             "stt_ms": round(seconds * 1000), "waited_ms": waited_ms,
             "queued_ms": round((time.perf_counter() - queued - seconds) * 1000),
+            "rms_db": rms_db, "peak": peak, "speech_ms": speech_ms,
         })
 
 
@@ -1075,12 +1120,30 @@ async def stop(request):
     return JSONResponse({"ok": True})
 
 
+async def play_cue(request):
+    """Plays a pre-cached local backchannel clip without touching LLM replies or history."""
+    if not allowed(request):
+        return DENIED
+    body = await request.json().catch(lambda: {}) if False else {}
+    with contextlib.suppress(Exception):
+        body = await request.json()
+    requested = str(body.get("cue") or "").strip() if isinstance(body, dict) else ""
+    if VOICE.state != "ready":
+        return JSONResponse({"ok": False, "reason": "voice not ready"}, status_code=503)
+    item = await asyncio.to_thread(VOICE.next_cue, requested or None)
+    if not item:
+        return JSONResponse({"ok": False, "reason": "no cached cues"}, status_code=200)
+    phrase, pcm_b64, sr = item
+    HUB.emit({"type": "cue_audio", "text": phrase, "sr": sr, "pcm": pcm_b64})
+    return JSONResponse({"ok": True, "text": phrase})
+
+
 async def settings(request):
     if not allowed(request):
         return DENIED
     body = await request.json()
     if isinstance(body.get("pause_ms"), (int, float)):
-        HUB.settings["pause_ms"] = int(min(2000, max(200, body["pause_ms"])))
+        HUB.settings["pause_ms"] = int(min(3000, max(200, body["pause_ms"])))
     if isinstance(body.get("interruptions"), bool):
         HUB.settings["interruptions"] = body["interruptions"]
     if isinstance(body.get("muted"), bool):
@@ -1112,6 +1175,7 @@ app = Starlette(
         Route("/events", events),
         Route("/mic", mic, methods=["POST"]),
         Route("/speak", speak, methods=["POST"]),
+        Route("/play-cue", play_cue, methods=["POST"]),
         Route("/synth", synth, methods=["POST"]),
         Route("/transcribe", transcribe_once, methods=["POST"]),
         Route("/stop", stop, methods=["POST"]),

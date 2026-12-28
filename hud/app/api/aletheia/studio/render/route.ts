@@ -1,22 +1,31 @@
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { spawn } from 'child_process';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   OUT_DIR,
   STUDIO_ROOT,
+  findProjectManifestForVideo,
   loadStudioManifest,
+  readPipelineState,
   sanitizeVideoFileName,
 } from '@/app/lib/server/kurzgesagtStudio';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+interface StageState {
+  status: 'pending' | 'running' | 'done' | 'skipped' | 'warn' | 'error';
+  detail?: string;
+}
+
 interface RenderJobState {
   status: 'idle' | 'rendering' | 'done' | 'error';
+  project?: string;
   file: string;
   compositionId: string;
+  currentStage?: string;
+  stages?: Record<string, StageState>;
   startedAt: number;
   finishedAt?: number;
   logLines: string[];
@@ -26,6 +35,7 @@ interface RenderJobState {
 
 const renderJob: RenderJobState = {
   status: 'idle',
+  project: 'sozo',
   file: 'SozoProposalFilm.mp4',
   compositionId: 'SozoProposalFilm',
   startedAt: 0,
@@ -40,44 +50,74 @@ function appendLog(chunk: Buffer | string) {
     .filter(Boolean);
   if (!lines.length) return;
   renderJob.logLines.push(...lines);
-  if (renderJob.logLines.length > 40) {
-    renderJob.logLines = renderJob.logLines.slice(-40);
+  if (renderJob.logLines.length > 50) {
+    renderJob.logLines = renderJob.logLines.slice(-50);
   }
 }
 
+function mergeDiskPipelineState(): RenderJobState {
+  const disk = readPipelineState();
+  if (!disk) return renderJob;
+  const diskStatus = disk.status === 'running' ? 'rendering' : disk.status === 'done' || disk.status === 'error' ? disk.status : renderJob.status;
+  // Prefer active in-memory process state if running, otherwise hydrate from persisted pipeline state
+  const useDisk = renderJob.status !== 'rendering' || Number(disk.startedAt || 0) >= renderJob.startedAt - 2000;
+  if (!useDisk) return renderJob;
+  return {
+    ...renderJob,
+    status: diskStatus,
+    project: typeof disk.project === 'string' ? disk.project : renderJob.project,
+    file: typeof disk.file === 'string' && disk.file ? disk.file : renderJob.file,
+    compositionId: typeof disk.compositionId === 'string' && disk.compositionId ? disk.compositionId : renderJob.compositionId,
+    currentStage: typeof disk.currentStage === 'string' ? disk.currentStage : renderJob.currentStage,
+    stages: (disk.stages as Record<string, StageState> | undefined) ?? renderJob.stages,
+    startedAt: typeof disk.startedAt === 'number' ? disk.startedAt : renderJob.startedAt,
+    finishedAt: typeof disk.finishedAt === 'number' ? disk.finishedAt : renderJob.finishedAt,
+    logLines: Array.isArray(disk.logLines) && disk.logLines.length > 0 ? (disk.logLines as string[]) : renderJob.logLines,
+    error: typeof disk.error === 'string' ? disk.error : renderJob.error,
+    outputMtimeMs: typeof disk.outputMtimeMs === 'number' ? disk.outputMtimeMs : renderJob.outputMtimeMs,
+  };
+}
+
 export async function GET() {
-  return NextResponse.json({ ok: true, job: renderJob }, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json({ ok: true, job: mergeDiskPipelineState() }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(req: NextRequest) {
-  let body: { file?: string } = {};
+  let body: { file?: string; project?: string; skipQa?: boolean; forceAudio?: boolean } = {};
   try {
-    body = (await req.json()) as { file?: string };
+    body = (await req.json()) as typeof body;
   } catch {
     body = {};
   }
 
   if (renderJob.status === 'rendering') {
-    return NextResponse.json({ ok: false, error: 'A render is already in progress.', job: renderJob }, { status: 409 });
+    return NextResponse.json({ ok: false, error: 'A pipeline run is already in progress.', job: mergeDiskPipelineState() }, { status: 409 });
   }
 
   const file = sanitizeVideoFileName(body.file || 'SozoProposalFilm.mp4') || 'SozoProposalFilm.mp4';
   const manifest = loadStudioManifest(file);
-  const outRel = `out/${file}`;
+  const projectManifest = findProjectManifestForVideo(file);
+  const projectSlug = body.project?.trim() || projectManifest?.slug || (/sozo/i.test(file) ? 'sozo' : 'kurzgesagt-short');
   const outAbs = path.join(OUT_DIR, file);
 
   renderJob.status = 'rendering';
+  renderJob.project = projectSlug;
   renderJob.file = file;
   renderJob.compositionId = manifest.compositionId;
+  renderJob.currentStage = 'preflight';
+  renderJob.stages = undefined;
   renderJob.startedAt = Date.now();
   renderJob.finishedAt = undefined;
   renderJob.error = undefined;
-  renderJob.logLines = [`Starting Remotion render for ${manifest.compositionId} -> ${outRel}`];
+  renderJob.logLines = [`Starting verified pipeline (${projectSlug}) for ${manifest.compositionId}...`];
 
-  const cmd = `npx remotion render src/index.ts ${manifest.compositionId} "${outRel}" --codec=h264 --pixel-format=yuv420p --crf=18`;
-  const proc = spawn(cmd, [], {
+  const runnerScript = path.join(STUDIO_ROOT, 'pipeline', 'run-pipeline.mjs');
+  const runnerArgs = [runnerScript, '--project', projectSlug];
+  if (body.skipQa) runnerArgs.push('--skip-qa');
+  if (body.forceAudio) runnerArgs.push('--force-audio');
+
+  const proc = spawn(process.execPath, runnerArgs, {
     cwd: STUDIO_ROOT,
-    shell: true,
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -99,21 +139,14 @@ export async function POST(req: NextRequest) {
       } catch {
         renderJob.outputMtimeMs = Date.now();
       }
-      if (file === 'SozoProposalFilm.mp4') {
-        try {
-          fs.copyFileSync(outAbs, path.join(os.homedir(), 'Downloads', 'SozoProposalFilm.mp4'));
-          appendLog('Synced updated SozoProposalFilm.mp4 to Downloads.');
-        } catch {
-          // non-fatal if Downloads file is locked
-        }
-      }
       renderJob.status = 'done';
-      appendLog('Render complete.');
+      appendLog('Verified pipeline complete.');
     } else {
+      const disk = readPipelineState();
       renderJob.status = 'error';
-      renderJob.error = `Remotion exited with code ${code ?? 'unknown'}`;
+      renderJob.error = (typeof disk?.error === 'string' && disk.error) || `Pipeline exited with code ${code ?? 'unknown'}`;
     }
   });
 
-  return NextResponse.json({ ok: true, job: renderJob });
+  return NextResponse.json({ ok: true, job: mergeDiskPipelineState() });
 }

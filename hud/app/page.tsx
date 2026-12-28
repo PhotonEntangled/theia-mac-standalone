@@ -364,6 +364,7 @@ export default function Home() {
           <JarvisAssistant
             compact={currentPage !== 'home' && currentPage !== 'round-display'}
             roundDisplay={currentPage === 'round-display'}
+            hideVisuals={currentPage === 'message'}
           />
         )}
       </div>
@@ -450,7 +451,7 @@ export default function Home() {
 
       {/* Every particle effect (widgets being built, tool data flows, ambient
           dust) is drawn on this one canvas. */}
-      <ParticleLayer home={currentPage === 'home'} />
+      {currentPage !== 'message' && <ParticleLayer home={currentPage === 'home'} />}
 
       {/* Global chrome — settings cog, palette, toasts, ambient, lock */}
       {contentReady && (
@@ -459,7 +460,7 @@ export default function Home() {
           <SceneLayer />
           <SecurityCameraKeeper />
           <SpeakerBridge />
-          <SettingsCog />
+          {currentPage !== 'message' && <SettingsCog />}
           <QuickMessage />
           <CommandPalette />
           <NotificationLayer />

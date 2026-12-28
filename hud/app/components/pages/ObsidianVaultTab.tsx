@@ -109,7 +109,7 @@ export function ObsidianVaultTab({ query }: { query: string }) {
   };
 
   if (items === null) {
-    return <p className="jv-readout py-16 text-center">Syncing ALETHEIORAMA vault from aletheia-server…</p>;
+    return <p className="jv-readout py-16 text-center">Syncing THEIA-Vault vault from aletheia-server…</p>;
   }
 
   if (error) {
@@ -126,7 +126,7 @@ export function ObsidianVaultTab({ query }: { query: string }) {
     <div className="grid gap-4 lg:grid-cols-[minmax(280px,380px)_1fr]">
       <div className="jv-glass max-h-[68vh] overflow-y-auto p-3">
         <div className="mb-2 flex items-center justify-between px-2 text-[11px] uppercase tracking-wider text-white/50">
-          <span>ALETHEIORAMA ({items.length})</span>
+          <span>THEIA-Vault ({items.length})</span>
           <button type="button" className="text-white/70 hover:text-white" onClick={() => void loadVault(query)}>
             Refresh
           </button>
@@ -170,7 +170,7 @@ export function ObsidianVaultTab({ query }: { query: string }) {
       <div className="jv-glass max-h-[68vh] overflow-y-auto p-5">
         {!selectedPath ? (
           <div className="py-20 text-center text-xs text-white/50">
-            Select any note from ALETHEIORAMA (`_theia-memory/`, `Papers/`, `Debby Research/`, `Journal/`) to read it here.
+            Select any note from THEIA-Vault (`_theia-memory/`, `Papers/`, `Debby Research/`, `Journal/`) to read it here.
           </div>
         ) : loadingNote ? (
           <p className="jv-readout py-16 text-center">Loading {selectedPath}…</p>

@@ -37,7 +37,7 @@ afterEach(() => {
 describe('Dual-Speed Obsidian Memory (Part A)', () => {
   it('saves canonical YAML-frontmatter Markdown notes for profile, preference, project, and episode with deterministic receipts and <=350-tok MEMORY.md', async () => {
     const root = makeTmpDir();
-    const vaultDir = path.join(root, 'ALETHEIORAMA');
+    const vaultDir = path.join(root, 'THEIA-Vault');
     const dataDir = path.join(root, 'data');
     const promptsDir = path.join(root, 'prompts');
     fs.mkdirSync(vaultDir, { recursive: true });
@@ -156,7 +156,7 @@ describe('Dual-Speed Obsidian Memory (Part A)', () => {
 
   it('routes QMD search through :8181 HTTP MCP SSE endpoint with rerank:false and falls back cleanly to vault-graph.sqlite FTS5 when unreachable', async () => {
     const root = makeTmpDir();
-    const vaultDir = path.join(root, 'ALETHEIORAMA');
+    const vaultDir = path.join(root, 'THEIA-Vault');
     const dbPath = path.join(root, 'vault-graph.sqlite');
     fs.mkdirSync(path.join(vaultDir, 'Papers'), { recursive: true });
     fs.writeFileSync(
@@ -180,8 +180,8 @@ describe('Dual-Speed Obsidian Memory (Part A)', () => {
         result: {
           structuredContent: {
             results: [
-              { docid: '#111', file: 'aletheiorama/Papers/paper-4-logic.md', title: 'Paper 4 Logic', score: 0.91, snippet: 'Palamite grounding of logic' },
-              { docid: '#222', file: 'aletheiorama/Papers/private-scratch.md', title: 'Private Working Note', score: 0.85, snippet: 'Unpublished Palamite draft' },
+              { docid: '#111', file: 'THEIA-Vault/Papers/paper-4-logic.md', title: 'Paper 4 Logic', score: 0.91, snippet: 'Palamite grounding of logic' },
+              { docid: '#222', file: 'THEIA-Vault/Papers/private-scratch.md', title: 'Private Working Note', score: 0.85, snippet: 'Unpublished Palamite draft' },
             ],
           },
         },
@@ -224,7 +224,7 @@ describe('Dual-Speed Obsidian Memory (Part A)', () => {
     const root = makeTmpDir();
     const indexPath = path.join(root, '_INDEX.md');
     const tailMarker = 'TAIL_MARKER_PAST_480_CHARS_PRESERVED';
-    const longIndex = `---\ntitle: Index\n---\n# ALETHEIORAMA Vault Map\n${'A'.repeat(550)}\n${tailMarker}\n`;
+    const longIndex = `---\ntitle: Index\n---\n# THEIA-Vault Vault Map\n${'A'.repeat(550)}\n${tailMarker}\n`;
     fs.writeFileSync(indexPath, longIndex, 'utf8');
 
     const recall = await recallVaultContext('nonexistent-term-xyz', 'talk', {
@@ -249,7 +249,7 @@ describe('Dual-Speed Obsidian Memory (Part A)', () => {
 
   it('distills Dream Mode founder memory candidates: deduplicates, stages contradictions with supersedes, promotes high-confidence facts, and compiles <=350-tok MEMORY.md', async () => {
     const root = makeTmpDir();
-    const vaultDir = path.join(root, 'ALETHEIORAMA');
+    const vaultDir = path.join(root, 'THEIA-Vault');
     const dataDir = path.join(root, 'data');
     const promptsDir = path.join(root, 'prompts');
     fs.mkdirSync(vaultDir, { recursive: true });
@@ -367,7 +367,7 @@ describe('Dual-Speed Obsidian Memory (Part A)', () => {
 
   it('adds Papers/README.md-first route tip on paper queries when Papers/README.md exists', async () => {
     const root = makeTmpDir();
-    const vaultDir = path.join(root, 'ALETHEIORAMA');
+    const vaultDir = path.join(root, 'THEIA-Vault');
     fs.mkdirSync(path.join(vaultDir, 'Papers'), { recursive: true });
     fs.writeFileSync(path.join(vaultDir, 'Papers', 'README.md'), '# Debby Papers 1-11\n', 'utf8');
     fs.writeFileSync(path.join(vaultDir, '_INDEX.md'), '# Index\n', 'utf8');

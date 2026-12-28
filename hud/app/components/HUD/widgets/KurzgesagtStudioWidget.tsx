@@ -86,10 +86,18 @@ interface StudioVideoEntry {
   mtimeMs: number;
 }
 
+interface RenderStageState {
+  status: 'pending' | 'running' | 'done' | 'skipped' | 'warn' | 'error';
+  detail?: string;
+}
+
 interface RenderJobState {
   status: 'idle' | 'rendering' | 'done' | 'error';
+  project?: string;
   file: string;
   compositionId: string;
+  currentStage?: string;
+  stages?: Record<string, RenderStageState>;
   startedAt: number;
   finishedAt?: number;
   logLines: string[];
@@ -571,23 +579,32 @@ export function KurzgesagtStudioWidget() {
     });
   }, [buildRevisionSpec, openNotes.length]);
 
-  const startRender = useCallback(async () => {
+  const startRender = useCallback(async (skipQa = false) => {
     if (renderJob?.status === 'rendering') return;
     sfx('select_confirm', 0.5);
-    setStatusMsg(`Starting Remotion render for ${selectedFile}...`);
+    setStatusMsg(skipQa ? `Starting Fast Render for ${selectedFile}...` : `Starting Verified Build for ${selectedFile}...`);
     try {
       const res = await fetch('/api/aletheia/studio/render', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ file: selectedFile }),
+        body: JSON.stringify({ file: selectedFile, skipQa }),
       });
       const data = (await res.json()) as { job?: RenderJobState; error?: string };
       if (data.job) setRenderJob(data.job);
-      if (!res.ok) setStatusMsg(data.error || 'Could not start render.');
+      if (!res.ok) setStatusMsg(data.error || 'Could not start pipeline.');
     } catch {
-      setStatusMsg('Render endpoint unreachable.');
+      setStatusMsg('Pipeline endpoint unreachable.');
     }
   }, [renderJob?.status, selectedFile]);
+
+  useEffect(() => {
+    void fetch('/api/aletheia/studio/render', { cache: 'no-store' })
+      .then((r) => r.json() as Promise<{ job?: RenderJobState }>)
+      .then((data) => {
+        if (data.job && data.job.status !== 'idle') setRenderJob(data.job);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (renderJob?.status !== 'rendering') return;
@@ -780,12 +797,59 @@ export function KurzgesagtStudioWidget() {
             type="button"
             className="jv-btn sm"
             disabled={renderJob?.status === 'rendering'}
-            onClick={() => void startRender()}
+            onClick={() => void startRender(false)}
+            title="Run Preflight -> Hash-Gated Audio -> Still QA -> Atomic Render -> Verify -> Sync"
           >
-            {renderJob?.status === 'rendering' ? 'Rendering…' : 'Re-Render MP4'}
+            {renderJob?.status === 'rendering' ? 'Running…' : 'Verified Build'}
+          </button>
+          <button
+            type="button"
+            className="jv-btn sm"
+            disabled={renderJob?.status === 'rendering'}
+            onClick={() => void startRender(true)}
+            title="Skip Still QA and run fast verified render"
+          >
+            Fast Render
           </button>
         </div>
       </div>
+
+      {/* 6-Stage Pipeline Stepper */}
+      {renderJob?.stages && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1 rounded border border-white/10 bg-black/35 px-2 py-1">
+          {[
+            ['preflight', 'Preflight'],
+            ['audio', 'Audio'],
+            ['still_qa', 'Still QA'],
+            ['render', 'Render'],
+            ['verify', 'Verify'],
+            ['sync', 'Sync'],
+          ].map(([key, label]) => {
+            const st = renderJob.stages?.[key]?.status ?? 'pending';
+            const color =
+              st === 'done'
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                : st === 'running'
+                  ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200 animate-pulse'
+                  : st === 'warn'
+                    ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                    : st === 'error'
+                      ? 'border-red-500/60 bg-red-500/20 text-red-200'
+                      : st === 'skipped'
+                        ? 'border-white/10 bg-white/[0.03] text-white/45'
+                        : 'border-white/10 bg-transparent text-white/35';
+            return (
+              <span
+                key={key}
+                title={renderJob.stages?.[key]?.detail || st}
+                className={`rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase ${color}`}
+              >
+                {label}: {st}
+              </span>
+            );
+          })}
+        </div>
+      )}
 
       {/* Video Stage */}
       <div className="relative shrink-0 overflow-hidden rounded-md border border-white/15 bg-black">

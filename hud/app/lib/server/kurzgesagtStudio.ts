@@ -31,9 +31,27 @@ export interface StudioBeatMeta {
   endFrame: number;
 }
 
+export interface StudioProjectManifest {
+  slug: string;
+  title: string;
+  compositionId: string;
+  width: number;
+  height: number;
+  fps: number;
+  scriptPath: string;
+  timingsPath: string;
+  audioOutPath?: string;
+  scenesFile: string;
+  sceneComponentPrefix?: string;
+  outputFile: string;
+  renderReportPath?: string;
+  copyToDownloads?: boolean;
+}
+
 export interface StudioManifest {
   videoFile: string;
-  compositionId: 'SozoProposalFilm' | 'KurzgesagtShort';
+  projectSlug?: string;
+  compositionId: string;
   fps: number;
   width: number;
   height: number;
@@ -41,6 +59,46 @@ export interface StudioManifest {
   totalFrames: number;
   scenes: StudioSceneMeta[];
   beats: StudioBeatMeta[];
+}
+
+export function listStudioProjectManifests(): StudioProjectManifest[] {
+  const dir = path.join(STUDIO_ROOT, 'projects');
+  try {
+    if (!fs.existsSync(dir)) return [];
+    const list: StudioProjectManifest[] = [];
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.endsWith('.manifest.json')) continue;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf-8')) as StudioProjectManifest;
+        if (parsed?.slug && parsed?.compositionId) list.push(parsed);
+      } catch {
+        // skip invalid manifest
+      }
+    }
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+export function findProjectManifestForVideo(videoFile: string): StudioProjectManifest | null {
+  const lower = videoFile.trim().toLowerCase();
+  const manifests = listStudioProjectManifests();
+  return (
+    manifests.find((m) => m.outputFile.toLowerCase() === lower) ??
+    manifests.find((m) => m.slug.toLowerCase() === lower) ??
+    null
+  );
+}
+
+export function readPipelineState(): Record<string, unknown> | null {
+  const statePath = path.join(OUT_DIR, '.pipeline-state.json');
+  try {
+    if (!fs.existsSync(statePath)) return null;
+    return JSON.parse(fs.readFileSync(statePath, 'utf-8')) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
 }
 
 export interface StudioDirectorNote {
@@ -191,10 +249,14 @@ interface RawTimingFile {
 }
 
 export function loadStudioManifest(videoFile: string): StudioManifest {
-  const isSozo = /sozo/i.test(videoFile);
-  const compositionId: 'SozoProposalFilm' | 'KurzgesagtShort' = isSozo ? 'SozoProposalFilm' : 'KurzgesagtShort';
-  const timingsPath = path.join(STUDIO_ROOT, 'src', 'data', isSozo ? 'sozo-timings.json' : 'timings.json');
-  const sourceFile = isSozo ? 'src/scenes/SozoScenes.tsx' : 'src/scenes/Scenes.tsx';
+  const matched = findProjectManifestForVideo(videoFile);
+  const isSozo = matched ? matched.slug === 'sozo' : /sozo/i.test(videoFile);
+  const compositionId = matched?.compositionId || (isSozo ? 'SozoProposalFilm' : 'KurzgesagtShort');
+  const timingsPath = matched
+    ? path.join(STUDIO_ROOT, matched.timingsPath)
+    : path.join(STUDIO_ROOT, 'src', 'data', isSozo ? 'sozo-timings.json' : 'timings.json');
+  const sourceFile = matched?.scenesFile || (isSozo ? 'src/scenes/SozoScenes.tsx' : 'src/scenes/Scenes.tsx');
+  const componentPrefix = matched?.sceneComponentPrefix || (isSozo ? 'SozoScene' : 'Scene');
 
   let raw: RawTimingFile = {};
   try {
@@ -222,14 +284,14 @@ export function loadStudioManifest(videoFile: string): StudioManifest {
     }
   }
 
-  const fps = typeof raw.fps === 'number' && raw.fps > 0 ? raw.fps : 60;
-  const width = typeof raw.width === 'number' && raw.width > 0 ? raw.width : isSozo ? 1920 : 1080;
-  const height = typeof raw.height === 'number' && raw.height > 0 ? raw.height : isSozo ? 1080 : 1920;
+  const fps = typeof raw.fps === 'number' && raw.fps > 0 ? raw.fps : (matched?.fps ?? 60);
+  const width = typeof raw.width === 'number' && raw.width > 0 ? raw.width : (matched?.width ?? (isSozo ? 1920 : 1080));
+  const height = typeof raw.height === 'number' && raw.height > 0 ? raw.height : (matched?.height ?? (isSozo ? 1080 : 1920));
   const totalDurationSec = typeof raw.totalDurationSec === 'number' && raw.totalDurationSec > 0 ? raw.totalDurationSec : 60;
   const totalFrames = typeof raw.totalFrames === 'number' && raw.totalFrames > 0 ? raw.totalFrames : Math.ceil(totalDurationSec * fps);
 
   const rawScenes = Array.isArray(raw.scenes) ? raw.scenes : [];
-  const componentNames = rawScenes.map((_, idx) => (isSozo ? `SozoScene${idx + 1}` : `Scene${idx + 1}`));
+  const componentNames = rawScenes.map((_, idx) => `${componentPrefix}${idx + 1}`);
   const lineRanges = scanComponentLineRanges(sourceFile, componentNames);
 
   const scenes: StudioSceneMeta[] = rawScenes.map((s, idx) => {
@@ -271,6 +333,7 @@ export function loadStudioManifest(videoFile: string): StudioManifest {
 
   return {
     videoFile,
+    ...(matched?.slug ? { projectSlug: matched.slug } : {}),
     compositionId,
     fps,
     width,
@@ -353,6 +416,77 @@ function notesFilePath(videoFile: string): string {
   return path.join(NOTES_DIR, `${videoFile}.notes.json`);
 }
 
+export type SlimStudioDirectorNote = Omit<StudioDirectorNote, 'thumbnailDataUrl'>;
+
+export function buildSlimDirectorNotes(notes: StudioDirectorNote[]): SlimStudioDirectorNote[] {
+  return [...notes]
+    .sort((a, b) => a.frame - b.frame || a.createdAt - b.createdAt)
+    .map(({ thumbnailDataUrl: _thumb, ...rest }) => rest);
+}
+
+export function formatDirectorNotesMarkdown(videoFile: string, notes: StudioDirectorNote[]): string {
+  const sorted = buildSlimDirectorNotes(notes);
+  const openNotes = sorted.filter((n) => n.status === 'open');
+  const closedNotes = sorted.filter((n) => n.status !== 'open');
+  const lines: string[] = [
+    `# Director Notes — ${videoFile}`,
+    '',
+    `- **Total:** ${sorted.length} · **Open:** ${openNotes.length} · **Done/Addressed:** ${closedNotes.length}`,
+    `- **Updated:** ${new Date().toISOString()}`,
+    '',
+  ];
+
+  const renderGroup = (title: string, items: SlimStudioDirectorNote[]) => {
+    lines.push(`## ${title} (${items.length})`, '');
+    if (items.length === 0) {
+      lines.push('_None._', '');
+      return;
+    }
+    for (const [idx, n] of items.entries()) {
+      lines.push(
+        `### ${idx + 1}. [${n.formattedTime} · f${n.frame}] ${n.sceneTitle || n.sceneId} (\`${n.componentName}\`)`,
+        `- **ID:** \`${n.id}\` · **Status:** \`${n.status}\` · **Author:** \`${n.author}\``,
+        `- **Source:** \`${n.sourceFile}\`${n.beatId ? ` · **Beat:** \`${n.beatId}\`` : ''}`,
+        ...(n.beatText ? [`- **Narration:** ${n.beatText}`] : []),
+        `- **Note:** ${n.note}`,
+        ...(n.remotionFix ? [`- **Remotion Fix:** ${n.remotionFix}`] : []),
+        '',
+      );
+    }
+  };
+
+  renderGroup('Open Notes', openNotes);
+  renderGroup('Done / Addressed Notes', closedNotes);
+  return lines.join('\n');
+}
+
+function resolveSpineOriginForSync(): string {
+  const explicit = process.env.ALETHEIA_BASE_URL?.trim();
+  if (explicit) return explicit.replace(/\/+$/, '');
+  const proxy = process.env.JARVIS_AI_PROXY?.trim();
+  if (proxy) return proxy.replace(/\/api\/aletheia(?:\/v1)?\/?$/i, '').replace(/\/+$/, '');
+  return 'http://127.0.0.1:30190';
+}
+
+function syncNotesToAletheiaServer(
+  videoFile: string,
+  slimNotes: SlimStudioDirectorNote[],
+  markdown: string,
+): void {
+  const token = process.env.ALETHEIA_AUTH_TOKEN?.trim() || process.env.JARVIS_AI_PROXY_SECRET?.trim();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  void fetch(`${resolveSpineOriginForSync()}/api/aletheia/studio/sync-notes`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ videoFile, summaryNotes: slimNotes, markdown }),
+    signal: AbortSignal.timeout(4_500),
+  }).catch(() => {
+    // non-fatal when spine is offline
+  });
+}
+
 export function readNotes(videoFile: string): StudioDirectorNote[] {
   const filePath = notesFilePath(videoFile);
   try {
@@ -368,6 +502,11 @@ export function writeNotes(videoFile: string, notes: StudioDirectorNote[]): void
   fs.mkdirSync(NOTES_DIR, { recursive: true });
   const sorted = [...notes].sort((a, b) => a.frame - b.frame || a.createdAt - b.createdAt);
   fs.writeFileSync(notesFilePath(videoFile), JSON.stringify(sorted, null, 2), 'utf-8');
+  const slim = buildSlimDirectorNotes(sorted);
+  const markdown = formatDirectorNotesMarkdown(videoFile, sorted);
+  fs.writeFileSync(path.join(NOTES_DIR, `${videoFile}.notes.summary.json`), JSON.stringify(slim, null, 2), 'utf-8');
+  fs.writeFileSync(path.join(NOTES_DIR, `${videoFile}.notes.md`), markdown, 'utf-8');
+  syncNotesToAletheiaServer(videoFile, slim, markdown);
 }
 
 export function saveFrameThumbnail(noteId: string, thumbnailDataUrl?: string): void {

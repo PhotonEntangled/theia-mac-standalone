@@ -154,7 +154,7 @@ export const DEFAULT_ALLOWED_ARTIFACT_ROOTS: readonly string[] = [
   '/srv/aletheia/data',
   '/srv/aletheia/logs',
   '/srv/aletheia/prompts',
-  '/srv/aletheia/vault/ALETHEIORAMA',
+  '/srv/aletheia/vault/THEIA-Vault',
 ];
 
 /**

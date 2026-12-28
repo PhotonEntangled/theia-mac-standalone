@@ -165,7 +165,7 @@ export function ReaderView({
                 </h2>
                 <p className="mx-auto max-w-lg text-[0.84rem] leading-relaxed text-[#94a3b8]">
                   Open a PDF paper, web article, or read-only{' '}
-                  <span className="font-mono text-[#cbd5e1]">ALETHEIORAMA</span> note right inside Talk.
+                  <span className="font-mono text-[#cbd5e1]">THEIA-Vault</span> note right inside Talk.
                   THEIA highlights passages, zooms to figures, and surfaces insight cards while Live Voice stays connected.
                 </p>
               </div>
@@ -209,7 +209,7 @@ export function ReaderView({
                   </div>
                   <div className="text-[0.86rem] font-semibold text-[#f8fafc]">Obsidian Vault</div>
                   <div className="text-[0.74rem] text-[#94a3b8]">
-                    Read-only ALETHEIORAMA notes with fuzzy anchoring
+                    Read-only THEIA-Vault notes with fuzzy anchoring
                   </div>
                 </button>
               </div>

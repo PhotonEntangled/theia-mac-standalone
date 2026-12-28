@@ -9,6 +9,21 @@ import {
   writeJsonAtomic,
 } from '@/app/lib/server/jsonFile';
 
+import {
+  MAX_MEMORY_TEXT_CHARS,
+  collectOwnerEntries,
+  entriesOf,
+  getMemoryFilePath,
+  resolveAccountBuckets,
+  scoreTextMatch,
+  searchUnifiedMemory,
+  tokenize,
+  type MemoryEntry,
+  type MemoryFileMap,
+} from '@/app/lib/server/memorySearch';
+
+export type { MemoryEntry };
+
 /**
  * Per-account long-term memory for Jarvis.
  *
@@ -21,40 +36,16 @@ import {
 
 const MAX_ENTRIES_PER_ACCOUNT = 500;
 
-export interface MemoryEntry {
-  id: string;
-  text: string;
-  category: string;
-  importance: number;
-  createdAt: string;
-  lastUsedAt: string;
-  useCount: number;
-}
-
-type MemoryFile = Record<string, MemoryEntry[]>;
-
-function getMemoryPath(): string {
-  const base = process.env.JARVIS_DATA_DIR || process.cwd();
-  return path.join(base, 'jarvis-memory.json');
-}
-
 /**
  * Throws `DamagedStateFile` when the file is there but cannot be read, so a
  * damaged file is never mistaken for "no memories" and saved over.
  */
-function readAll(): MemoryFile {
-  return readJsonFile<MemoryFile>(getMemoryPath(), {}, isPlainObject);
+function readAll(): MemoryFileMap {
+  return readJsonFile<MemoryFileMap>(getMemoryFilePath(), {}, isPlainObject);
 }
 
-function writeAll(data: MemoryFile): void {
-  writeJsonAtomic(getMemoryPath(), data);
-}
-
-/** One account's entries. Never reads an inherited key such as `__proto__`. */
-function entriesOf(all: MemoryFile, accountId: string): MemoryEntry[] {
-  if (!Object.prototype.hasOwnProperty.call(all, accountId)) return [];
-  const entries = all[accountId];
-  return Array.isArray(entries) ? entries : [];
+function writeAll(data: MemoryFileMap): void {
+  writeJsonAtomic(getMemoryFilePath(), data);
 }
 
 /** `null` for an id that cannot safely name an account (`__proto__` and the like). */
@@ -88,46 +79,6 @@ function storeFailure(err: unknown) {
   );
 }
 
-const STOP_WORDS = new Set([
-  'the', 'a', 'an', 'and', 'or', 'but', 'is', 'are', 'was', 'were', 'be', 'to',
-  'of', 'in', 'on', 'at', 'for', 'my', 'me', 'i', 'you', 'it', 'that', 'this',
-  'do', 'does', 'did', 'what', 'whats', 'who', 'how', 'about',
-]);
-
-function tokenize(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length > 2 && !STOP_WORDS.has(t));
-}
-
-/**
- * Ranks entries against a query using token overlap, then breaks ties with
- * importance and recency. Deliberately dependency-free — the corpus is capped
- * at a few hundred short strings per account, so a linear scan is plenty.
- */
-function scoreEntry(entry: MemoryEntry, queryTokens: string[]): number {
-  if (queryTokens.length === 0) return entry.importance;
-
-  const haystack = `${entry.text} ${entry.category}`.toLowerCase();
-  const entryTokens = new Set(tokenize(haystack));
-
-  let overlap = 0;
-  for (const token of queryTokens) {
-    if (entryTokens.has(token)) overlap += 1;
-    else if (haystack.includes(token)) overlap += 0.5;
-  }
-  if (overlap === 0) return 0;
-
-  const coverage = overlap / queryTokens.length;
-  const ageDays =
-    (Date.now() - new Date(entry.createdAt).getTime()) / 86_400_000;
-  const recency = 1 / (1 + Math.max(0, ageDays) / 90);
-
-  return coverage * 10 + entry.importance * 2 + recency;
-}
-
 function summarize(entries: MemoryEntry[], limit: number): string {
   return entries
     .slice(0, limit)
@@ -137,16 +88,20 @@ function summarize(entries: MemoryEntry[], limit: number): string {
 
 /** GET /api/memory?accountId=kevin&limit=25 — digest injected at session start. */
 export async function GET(req: NextRequest) {
-  const accountId = normalizeAccount(req.nextUrl.searchParams.get('accountId'));
-  if (accountId === null) return invalidAccount();
+  const requestedAccount = normalizeAccount(req.nextUrl.searchParams.get('accountId'));
+  if (requestedAccount === null) return invalidAccount();
   const limit = Math.min(
     Number(req.nextUrl.searchParams.get('limit')) || 25,
     100,
   );
 
+  let writeAccountId: string;
   let entries: MemoryEntry[];
   try {
-    entries = entriesOf(readAll(), accountId);
+    const all = readAll();
+    const resolved = resolveAccountBuckets(all, requestedAccount);
+    writeAccountId = resolved.writeAccountId;
+    entries = collectOwnerEntries(all, resolved.readAccountIds).map((item) => item.entry);
   } catch (err) {
     return storeFailure(err);
   }
@@ -157,7 +112,7 @@ export async function GET(req: NextRequest) {
   );
 
   return NextResponse.json({
-    accountId,
+    accountId: writeAccountId,
     total: entries.length,
     entries: ranked.slice(0, limit),
     digest: summarize(ranked, limit),
@@ -177,19 +132,21 @@ export async function POST(req: NextRequest) {
   if (accountId === null) return invalidAccount();
 
   try {
-    return handleAction(action, accountId, body);
+    return await handleAction(action, accountId, body);
   } catch (err) {
     return storeFailure(err);
   }
 }
 
-function handleAction(
+async function handleAction(
   action: string,
-  accountId: string,
+  requestedAccount: string,
   body: Record<string, unknown>,
 ) {
   const all = readAll();
-  const entries = entriesOf(all, accountId);
+  const { writeAccountId, readAccountIds } = resolveAccountBuckets(all, requestedAccount);
+  const writeEntries = entriesOf(all, writeAccountId);
+  const readableItems = collectOwnerEntries(all, readAccountIds);
 
   if (action === 'remember') {
     const text = typeof body.text === 'string' ? body.text.trim() : '';
@@ -209,89 +166,148 @@ function handleAction(
       1,
     );
 
+    const clippedText = text.slice(0, MAX_MEMORY_TEXT_CHARS);
+
     // Overwrite a near-identical memory instead of accumulating duplicates.
-    const existing = entries.find(
-      (e) => e.text.toLowerCase() === text.toLowerCase(),
+    const existing = writeEntries.find(
+      (e) => e.text.toLowerCase() === clippedText.toLowerCase(),
     );
     if (existing) {
       existing.category = category;
       existing.importance = Math.max(existing.importance, importance);
       existing.lastUsedAt = new Date().toISOString();
-      all[accountId] = entries;
+      all[writeAccountId] = writeEntries;
       writeAll(all);
       return NextResponse.json({
         ok: true,
         updated: true,
+        accountId: writeAccountId,
         id: existing.id,
-        total: entries.length,
+        total: writeEntries.length,
       });
     }
 
     const entry: MemoryEntry = {
       id: crypto.randomUUID(),
-      text: text.slice(0, 500),
+      text: clippedText,
       category,
       importance,
       createdAt: new Date().toISOString(),
       lastUsedAt: new Date().toISOString(),
       useCount: 0,
     };
-    entries.push(entry);
+    writeEntries.push(entry);
 
     // Evict the least important / stalest entries once over the cap.
-    if (entries.length > MAX_ENTRIES_PER_ACCOUNT) {
-      entries.sort(
+    if (writeEntries.length > MAX_ENTRIES_PER_ACCOUNT) {
+      writeEntries.sort(
         (a, b) =>
           b.importance - a.importance ||
           new Date(b.lastUsedAt).getTime() - new Date(a.lastUsedAt).getTime(),
       );
-      entries.length = MAX_ENTRIES_PER_ACCOUNT;
+      writeEntries.length = MAX_ENTRIES_PER_ACCOUNT;
     }
 
-    all[accountId] = entries;
+    all[writeAccountId] = writeEntries;
     writeAll(all);
     return NextResponse.json({
       ok: true,
       created: true,
+      accountId: writeAccountId,
       id: entry.id,
-      total: entries.length,
+      total: writeEntries.length,
     });
   }
 
   if (action === 'recall') {
     const query = typeof body.query === 'string' ? body.query : '';
-    const limit = Math.min(Number(body.limit) || 5, 25);
-    const queryTokens = tokenize(query);
-
-    const hits = entries
-      .map((entry) => ({ entry, score: scoreEntry(entry, queryTokens) }))
-      .filter((h) => h.score > 0)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit);
-
-    // peek: the automatic per-turn lookup, which should not count as a use or
-    // rewrite the file on every sentence.
+    const limit = Math.min(Number(body.limit) || 10, 25);
     const peek = body.peek === true;
-    const now = new Date().toISOString();
-    if (!peek) for (const { entry } of hits) {
-      entry.lastUsedAt = now;
-      entry.useCount += 1;
+
+    // peek: fast automatic per-turn lookup over local memory only.
+    if (peek) {
+      const queryTokens = tokenize(query);
+      const hits = readableItems
+        .map((item) => ({
+          item,
+          score: scoreTextMatch(
+            `${item.entry.text} ${item.entry.category}`,
+            query,
+            queryTokens,
+            {
+              importance: item.entry.importance,
+              timestamp: item.entry.createdAt || item.entry.lastUsedAt,
+            },
+          ),
+        }))
+        .filter((h) => h.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit);
+
+      return NextResponse.json({
+        ok: true,
+        accountId: writeAccountId,
+        count: hits.length,
+        memories: hits.map(({ item }) => ({
+          id: item.entry.id,
+          text: item.entry.text,
+          category: item.entry.category,
+          source: 'local_memory' as const,
+        })),
+        summary: hits.length
+          ? summarize(hits.map((h) => h.item.entry), limit)
+          : 'No matching memories.',
+      });
     }
-    if (hits.length && !peek) {
-      all[accountId] = entries;
-      writeAll(all);
+
+    // Explicit recall queries unified memory across local_memory, memory_file,
+    // session_trace, and spine_vault.
+    const unified = await searchUnifiedMemory(query, {
+      limit,
+      spineTimeoutMs: 4500,
+      hudTimeoutMs: 2000,
+    });
+
+    const matchedLocalIds = new Set(
+      unified.hits.filter((h) => h.source === 'local_memory').map((h) => h.id),
+    );
+    if (matchedLocalIds.size > 0) {
+      const now = new Date().toISOString();
+      let touched = false;
+      for (const acc of readAccountIds) {
+        const list = entriesOf(all, acc);
+        for (const entry of list) {
+          if (matchedLocalIds.has(entry.id)) {
+            entry.lastUsedAt = now;
+            entry.useCount += 1;
+            touched = true;
+          }
+        }
+        if (touched) all[acc] = list;
+      }
+      if (touched) writeAll(all);
     }
 
     return NextResponse.json({
       ok: true,
-      count: hits.length,
-      memories: hits.map(({ entry }) => ({
-        id: entry.id,
-        text: entry.text,
-        category: entry.category,
+      accountId: writeAccountId,
+      count: unified.hits.length,
+      sources: unified.counts,
+      spineOk: unified.spineOk,
+      ...(unified.spineError ? { spineError: unified.spineError } : {}),
+      memories: unified.hits.map((hit) => ({
+        id: hit.id,
+        text: hit.text,
+        category: hit.category || hit.source,
+        source: hit.source,
+        title: hit.title,
+        path: hit.path,
+        score: hit.score,
       })),
-      summary: hits.length
-        ? summarize(hits.map((h) => h.entry), limit)
+      summary: unified.hits.length
+        ? unified.hits
+            .map((h) => `- [${h.source}${h.category && h.category !== h.source ? `/${h.category}` : ''}] ${h.title ? `${h.title}: ` : ''}${h.snippet}`)
+            .join('\n')
         : 'No matching memories.',
     });
   }
@@ -300,19 +316,37 @@ function handleAction(
     const id = typeof body.id === 'string' ? body.id : '';
     const query = typeof body.query === 'string' ? body.query : '';
 
-    let removed: MemoryEntry[] = [];
+    const removed: MemoryEntry[] = [];
     if (id) {
-      removed = entries.filter((e) => e.id === id);
-      all[accountId] = entries.filter((e) => e.id !== id);
+      for (const acc of readAccountIds) {
+        const list = entriesOf(all, acc);
+        const matches = list.filter((e) => e.id === id);
+        if (matches.length > 0) {
+          removed.push(...matches);
+          all[acc] = list.filter((e) => e.id !== id);
+        }
+      }
     } else if (query) {
       const queryTokens = tokenize(query);
-      const best = entries
-        .map((entry) => ({ entry, score: scoreEntry(entry, queryTokens) }))
+      const best = readableItems
+        .map((item) => ({
+          item,
+          score: scoreTextMatch(
+            `${item.entry.text} ${item.entry.category}`,
+            query,
+            queryTokens,
+            {
+              importance: item.entry.importance,
+              timestamp: item.entry.createdAt || item.entry.lastUsedAt,
+            },
+          ),
+        }))
         .filter((h) => h.score > 0)
         .sort((a, b) => b.score - a.score)[0];
       if (best) {
-        removed = [best.entry];
-        all[accountId] = entries.filter((e) => e.id !== best.entry.id);
+        removed.push(best.item.entry);
+        const acc = best.item.accountId;
+        all[acc] = entriesOf(all, acc).filter((e) => e.id !== best.item.entry.id);
       }
     } else {
       return NextResponse.json(
@@ -334,7 +368,13 @@ function handleAction(
   }
 
   if (action === 'list') {
-    return NextResponse.json({ ok: true, total: entries.length, entries });
+    const allEntries = readableItems.map((item) => item.entry);
+    return NextResponse.json({
+      ok: true,
+      accountId: writeAccountId,
+      total: allEntries.length,
+      entries: allEntries,
+    });
   }
 
   return NextResponse.json(

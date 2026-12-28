@@ -3,7 +3,7 @@
  *  - Upload PDF or Markdown paper -> /api/aletheia/reader/upload
  *  - Open previously uploaded paper -> /api/aletheia/reader/files
  *  - Extract web article URL -> /api/aletheia/reader/article?url=...
- *  - Open Obsidian note (ALETHEIORAMA, read-only) -> /api/aletheia/vault/list + /api/aletheia/reader/vault?path=...
+ *  - Open Obsidian note (THEIA-Vault, read-only) -> /api/aletheia/vault/list + /api/aletheia/reader/vault?path=...
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -263,13 +263,13 @@ export function SourcePickerModal({
                   type="text"
                   value={vaultQuery}
                   onChange={(e) => setVaultQuery(e.target.value)}
-                  placeholder="Search ALETHEIORAMA notes (read-only)…"
+                  placeholder="Search THEIA-Vault notes (read-only)…"
                   className="w-full rounded-lg border border-[#cbd5e1]/18 bg-[#12141a] py-2 pl-9 pr-3 text-[0.82rem] text-[#f8fafc] placeholder:text-[#64748b] focus:border-[#dc2626] focus:outline-none"
                 />
               </div>
 
               {loadingVault ? (
-                <p className="text-[0.8rem] text-[#94a3b8]">Searching ALETHEIORAMA…</p>
+                <p className="text-[0.8rem] text-[#94a3b8]">Searching THEIA-Vault…</p>
               ) : vaultNotes.length === 0 ? (
                 <p className="text-[0.8rem] text-[#64748b]">No matching notes found.</p>
               ) : (

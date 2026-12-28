@@ -7,6 +7,7 @@ import { looksLikeText } from './ingest/text';
 import { pdfPicture, pdfPictures } from './ingest/pdf';
 import { imageFacts, mediaFacts } from './ingest/media';
 import { jpegCopy, needsCopy } from './ingest/viewable';
+import { normalizeMemoryFileRef, resolveStoredMemoryPath } from './memoryFilePath';
 
 /**
  * Files Jarvis keeps.
@@ -150,14 +151,12 @@ export function getFile(id: string): MemoryFile | null {
 }
 
 export function pathOf(file: MemoryFile): string {
-  // The stored name is made here, from an id and a short extension; anything else is refused.
-  if (!/^[a-f0-9-]{36}(\.[a-z0-9]{1,12})?$/.test(file.stored)) throw new Error('bad stored name');
-  return path.join(root(), file.stored);
+  return resolveStoredMemoryPath(root(), file.stored);
 }
 
 /** The file a name or id points at: an exact id, an exact name, then the closest name. */
 export function findFile(ref: string): MemoryFile | null {
-  const want = ref.trim().toLowerCase();
+  const want = normalizeMemoryFileRef(ref);
   if (!want) return null;
   const files = listFiles();
   return (

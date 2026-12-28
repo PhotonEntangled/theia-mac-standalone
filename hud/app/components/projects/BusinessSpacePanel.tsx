@@ -2,7 +2,7 @@
 
 /**
  * Business Space overlay bar/drawer inside an opened Business Project:
- * connects the local project folder to synced ALETHEIORAMA Vault files,
+ * connects the local project folder to synced THEIA-Vault Vault files,
  * scoped THEIA Specialist Pods, persisted per-business Feature Map,
  * connected Swarm Topology view, and live Kanban pod dispatch with plan.md.
  */

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/opt/homebrew/opt/python@3.12/libexec/bin:/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/local/bin:/Applications/Docker.app/Contents/Resources/bin:$HOME/.docker/bin:$PATH"
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/opt/homebrew/opt/python@3.12/libexec/bin:/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/local/bin:$PATH"
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$ROOT/logs"
@@ -57,20 +57,13 @@ if [ -z "$EXTRACTED" ] || [ ! -d "$EXTRACTED/hud" ]; then
   exit 1
 fi
 
-dir_hash() {
-  find "$1" -type f -print0 2>/dev/null | sort -z | xargs -0 shasum -a 256 2>/dev/null | shasum -a 256 | awk '{print $1}'
-}
-
-SPINE_BEFORE="$(dir_hash "$ROOT/spine/ctx")$(shasum -a 256 "$ROOT/spine/Dockerfile" "$ROOT/spine/entrypoint.sh" 2>/dev/null | shasum -a 256 | awk '{print $1}')"
-LOCK_BEFORE="$(shasum -a 256 "$ROOT/hud/package-lock.json" 2>/dev/null | awk '{print $1}' || true)"
-
 write_status "updating" "Syncing updated code (keeping API keys and Vault safe)..."
-if [ -d "$EXTRACTED/spine/ctx" ]; then
-  rsync -a --delete "$EXTRACTED/spine/ctx/" "$ROOT/spine/ctx/"
-  cp -f "$EXTRACTED/spine/Dockerfile" "$ROOT/spine/Dockerfile"
-  cp -f "$EXTRACTED/spine/entrypoint.sh" "$ROOT/spine/entrypoint.sh"
-  cp -f "$EXTRACTED/spine/docker-compose.yml" "$ROOT/spine/docker-compose.yml"
+if [ -d "$EXTRACTED/spine/ctx/theia-nerve" ]; then
+  rsync -a --delete --exclude 'node_modules' --exclude 'server-dist' "$EXTRACTED/spine/ctx/theia-nerve/" "$ROOT/spine/ctx/theia-nerve/"
 fi
+for f in native-spine.sh reload-spine.sh; do
+  [ -f "$EXTRACTED/spine/$f" ] && cp -f "$EXTRACTED/spine/$f" "$ROOT/spine/$f"
+done
 
 rsync -a --delete \
   --exclude '.env*' \
@@ -81,34 +74,27 @@ rsync -a --delete \
   --exclude 'logs' \
   "$EXTRACTED/hud/" "$ROOT/hud/"
 
-SPINE_AFTER="$(dir_hash "$ROOT/spine/ctx")$(shasum -a 256 "$ROOT/spine/Dockerfile" "$ROOT/spine/entrypoint.sh" 2>/dev/null | shasum -a 256 | awk '{print $1}')"
-LOCK_AFTER="$(shasum -a 256 "$ROOT/hud/package-lock.json" 2>/dev/null | awk '{print $1}' || true)"
-
-if [ "$SPINE_BEFORE" != "$SPINE_AFTER" ]; then
-  write_status "updating" "Rebuilding Spine container..."
-  (cd "$ROOT/spine" && docker compose up -d --build)
-fi
-
-if [ ! -d "$ROOT/hud/node_modules" ] || [ "$LOCK_BEFORE" != "$LOCK_AFTER" ]; then
-  write_status "updating" "Installing updated HUD packages..."
-  (cd "$ROOT/hud" && npm install)
-fi
-
-write_status "updating" "Rebuilding THEIA interface..."
-(cd "$ROOT/hud" && npm run build:next)
-
 cp -f "$EXTRACTED/VERSION.json" "$ROOT/VERSION.json"
 cp -f "$EXTRACTED"/*.command "$ROOT/" 2>/dev/null || true
 cp -f "$EXTRACTED"/*.html "$ROOT/" 2>/dev/null || true
 cp -f "$EXTRACTED"/*.md "$ROOT/" 2>/dev/null || true
-chmod +x "$ROOT"/*.command
+chmod +x "$ROOT"/*.command "$ROOT/spine"/*.sh 2>/dev/null || true
+
+write_status "updating" "Rebuilding Spine..."
+(
+  cd "$ROOT/spine/ctx/theia-nerve"
+  npm install --no-audit --no-fund
+  npm run build:server
+)
+
+write_status "updating" "Rebuilding THEIA interface..."
+(
+  cd "$ROOT/hud"
+  npm install --no-audit --no-fund
+  npm run build:next
+)
 
 write_status "updating" "Restarting THEIA..."
-if [ -f "$ROOT/logs/hud.pid" ]; then
-  kill "$(cat "$ROOT/logs/hud.pid")" 2>/dev/null || true
-  rm -f "$ROOT/logs/hud.pid"
-fi
-pkill -f "local_voice.py" 2>/dev/null || true
-
-write_status "done" "Update installed cleanly."
+bash "$ROOT/stop-theia.command" || true
+write_status "done" "Updated to $(node -p "JSON.parse(require('fs').readFileSync('$ROOT/VERSION.json','utf8')).version")!"
 bash "$ROOT/start-theia.command" --no-browser

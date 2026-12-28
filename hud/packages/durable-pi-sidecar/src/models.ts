@@ -55,12 +55,12 @@ export const CURATED_MODELS: readonly CuratedModelSpec[] = [
     cost: { input: 0.44, output: 0.87, cacheRead: 0.044, cacheWrite: 0.44 },
   },
   {
-    id: 'google/gemini-3.8-flash',
-    name: 'Google Gemini 3.8 Flash',
-    contextWindow: 1_048_576,
+    id: 'qwen/qwen4-max',
+    name: 'Qwen 4 Max (Vision)',
+    contextWindow: 1_000_000,
     maxTokens: 65_536,
     reasoning: true,
-    cost: { input: 0.825, output: 4.125, cacheRead: 0.083, cacheWrite: 0.825 },
+    cost: { input: 1.425, output: 4.275, cacheRead: 0.1425, cacheWrite: 1.425 },
   },
 ];
 

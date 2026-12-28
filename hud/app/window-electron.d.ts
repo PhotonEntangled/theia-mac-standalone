@@ -172,6 +172,30 @@ export interface JarvisElectronBridge {
   social?: {
     [key: string]: any;
   };
+  browser?: {
+    getState: () => Promise<{
+      url: string;
+      title: string;
+      canGoBack: boolean;
+      canGoForward: boolean;
+      loading: boolean;
+      pausedByUser: boolean;
+      agentControlling: boolean;
+      bridgePort: number;
+      bridgeToken: string;
+    } | null>;
+    setBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<boolean>;
+    setVisible: (visible: boolean) => Promise<boolean>;
+    setPaused: (paused: boolean) => Promise<any>;
+    navigate: (url: string) => Promise<any>;
+    back: () => Promise<any>;
+    forward: () => Promise<any>;
+    reload: () => Promise<any>;
+    snapshot: () => Promise<{ url: string; title: string; refs: Array<{ ref: string; role: string; name: string; value?: string }> }>;
+    act: (params: { ref?: string; action: 'click' | 'fill' | 'type' | 'press'; text?: string; key?: string }) => Promise<{ ok: boolean; error?: string }>;
+    screenshot: () => Promise<{ dataUrl: string }>;
+    onState: (cb: (state: any) => void) => () => void;
+  };
   [key: string]: any;
 }
 

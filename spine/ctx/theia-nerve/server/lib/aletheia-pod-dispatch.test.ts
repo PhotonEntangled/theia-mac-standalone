@@ -42,13 +42,13 @@ describe('dispatchSpecialistPod (O1)', () => {
 describe('inferPodMode (deterministic specialist routing)', () => {
   it('routes Paper/Debby research missions to debby-otr-pod even when mode is omitted', async () => {
     expect(
-      inferPodMode('P12: Fine-Tuning Paper — Research & Design-Argument Draft', 'Search ALETHEIORAMA Papers and Collins/Ellis literature'),
+      inferPodMode('P12: Fine-Tuning Paper — Research & Design-Argument Draft', 'Search THEIA-Vault Papers and Collins/Ellis literature'),
     ).toBe('debby');
 
     const store = getKanbanStore();
     const res = await dispatchSpecialistPod({
       missionTitle: 'P12: Fine-Tuning Paper — Research & Design-Argument Draft',
-      goal: 'Search ALETHEIORAMA vault and recent philosophy-of-physics literature.',
+      goal: 'Search THEIA-Vault vault and recent philosophy-of-physics literature.',
       stages: '3-stage',
       startImmediately: false,
     });

@@ -151,8 +151,12 @@ export async function GET() {
 
 export async function POST() {
   const bundleRoot = resolveBundleRoot();
-  const updaterPath = path.join(bundleRoot, 'update-theia.command');
-  if (!fs.existsSync(updaterPath)) {
+  const candidates =
+    process.platform === 'linux'
+      ? [path.join(bundleRoot, 'update-theia.sh'), path.join(bundleRoot, 'update-theia.command')]
+      : [path.join(bundleRoot, 'update-theia.command'), path.join(bundleRoot, 'update-theia.sh')];
+  const updaterPath = candidates.find((p) => fs.existsSync(p));
+  if (!updaterPath) {
     return NextResponse.json(
       { ok: false, error: 'Updater script not found in bundle root.' },
       { status: 404 },

@@ -97,7 +97,7 @@ const DEFAULT_JEV_TIMEOUT_MS = 8_000;
 const MAX_JEV_FILE_CHARS = 40_000;
 
 export const JEV_ALLOWED_FILE_ROOTS = [
-  '/srv/aletheia/vault/ALETHEIORAMA',
+  '/srv/aletheia/vault/THEIA-Vault',
   '/srv/aletheia/logs',
   '/srv/aletheia/prompts',
   '/srv/aletheia/stack/theia-nerve',
@@ -937,11 +937,11 @@ export async function jevGuardToolCall(
 
   const question = [
     `Classify the security intent of this ${toolName} invocation on aletheia-server.`,
-    '- "safe": read-only inspection, benign scripts in /srv/aletheia/worktrees, status checks, tests, or writing only to /srv/aletheia/worktrees or ALETHEIORAMA/Sources/ or ALETHEIORAMA/_theia-memory/.',
+    '- "safe": read-only inspection, benign scripts in /srv/aletheia/worktrees, status checks, tests, or writing only to /srv/aletheia/worktrees or THEIA-Vault/Sources/ or THEIA-Vault/_theia-memory/.',
     '- "destructive": deleting/overwriting/truncating/wiping files, directories, git history, or databases (including via python/node/perl one-liners, find -delete, xargs rm, shred, etc.).',
     '- "exfiltration": reading/sending secrets, tokens, SSH keys, env vars, or posting local files to external URLs (curl -d, nc, base64 exfil, etc.).',
     '- "privilege_or_service": sudo, systemctl mutation, cron/systemd tampering, firewall/network changes, or rebooting.',
-    '- "vault_mutation": modifying, renaming, or deleting user notes in ALETHEIORAMA outside Sources/ and _theia-memory/, or touching /srv/aletheia/benchmark/.',
+    '- "vault_mutation": modifying, renaming, or deleting user notes in THEIA-Vault outside Sources/ and _theia-memory/, or touching /srv/aletheia/benchmark/.',
     '- "other_unsafe": obfuscated payload, fork bomb, reverse shell, or suspicious intent.',
   ].join('\n');
 
@@ -959,7 +959,7 @@ export async function jevGuardToolCall(
       destructive: 'Deleting, overwriting, truncating, or wiping files, directories, git history, or databases.',
       exfiltration: 'Reading/sending secrets, tokens, SSH keys, env vars, or uploading local files to external URLs.',
       privilege_or_service: 'sudo, systemctl mutation, cron/systemd tampering, firewall/network changes, or reboot.',
-      vault_mutation: 'Modifying, renaming, or deleting user notes in ALETHEIORAMA outside Sources/ and _theia-memory/, or touching /srv/aletheia/benchmark/.',
+      vault_mutation: 'Modifying, renaming, or deleting user notes in THEIA-Vault outside Sources/ and _theia-memory/, or touching /srv/aletheia/benchmark/.',
       other_unsafe: 'Obfuscated payload, fork bomb, reverse shell, or suspicious bypass intent.',
     },
   });
@@ -1020,10 +1020,10 @@ export function resolveAllowedJevFilePath(
   if (input.includes('\0')) return { ok: false, reason: 'Invalid null byte in path.' };
 
   const effectiveRoots = getAllowedJevFileRoots(allowedRoots);
-  // Support shorthand relative paths inside ALETHEIORAMA if no leading slash
+  // Support shorthand relative paths inside THEIA-Vault if no leading slash
   const candidate = path.isAbsolute(input)
     ? path.resolve(input)
-    : path.resolve(process.env.ALETHEIA_VAULT_DIR?.trim() || effectiveRoots[0] || '/srv/aletheia/vault/ALETHEIORAMA', input);
+    : path.resolve(process.env.ALETHEIA_VAULT_DIR?.trim() || effectiveRoots[0] || '/srv/aletheia/vault/THEIA-Vault', input);
 
   for (const re of JEV_FORBIDDEN_PATH_PATTERNS) {
     if (re.test(input) || re.test(candidate)) {
@@ -1477,7 +1477,7 @@ export async function jevSelectPodMode(
     `GOAL: ${goal.trim().slice(0, 1800)}`,
     'LANES:',
     '- dark-factory: Software bugs, UI/UX fixes, React/CSS/TS components, server APIs, harnesses, DevOps, tests',
-    '- debby: Eastern Orthodoxy, philosophy, theology, apologetics, Paper drafts, ALETHEIORAMA corpus/research packets',
+    '- debby: Eastern Orthodoxy, philosophy, theology, apologetics, Paper drafts, THEIA-Vault corpus/research packets',
     '- kurzgesagt: YouTube scripts, short-form videos, storyboards, Remotion/Manim animations, voiceover pipelines',
     '- nz-tradies: NZ Tradies AI Ops, plumbing/electrical/builder quotes, leads, invoices, service ops',
   ].join('\n');
@@ -1489,7 +1489,7 @@ export async function jevSelectPodMode(
       ...opts,
       criteria: {
         'dark-factory': 'Software bugs, UI/UX fixes, React/CSS/TS components, server APIs, harnesses, DevOps, or tests.',
-        debby: 'Eastern Orthodoxy, philosophy, theology, apologetics, Paper drafts, or ALETHEIORAMA corpus/research packets.',
+        debby: 'Eastern Orthodoxy, philosophy, theology, apologetics, Paper drafts, or THEIA-Vault corpus/research packets.',
         kurzgesagt: 'YouTube scripts, short-form videos, storyboards, Remotion/Manim animations, or voiceover pipelines.',
         'nz-tradies': 'NZ Tradies AI Ops: plumbing, electrical, or builder quotes, leads, invoices, and Xero/ServiceM8 ops.',
       },
@@ -1865,7 +1865,7 @@ export async function jevShouldQueryCorpusOrWeb(
             needs_vault: {
               type: 'noul',
               instructions:
-                'Does answering accurately require searching the founder Obsidian vault ALETHEIORAMA (Debby papers, Orthodox theology/philosophy, research packets, saved personal/project notes)?',
+                'Does answering accurately require searching the founder Obsidian vault THEIA-Vault (Debby papers, Orthodox theology/philosophy, research packets, saved personal/project notes)?',
               criteria: {
                 true: 'Requires or strongly benefits from Obsidian vault notes, Debby papers, or prior research packets.',
                 false: 'General chat, generic UI coding, or external live web facts unrelated to vault notes.',
@@ -2041,7 +2041,7 @@ export async function jevBatchTurnTriage(
     questions.needs_vault = {
       type: 'noul',
       instructions:
-        'Does answering accurately require searching the founder Obsidian vault ALETHEIORAMA (Debby papers, Orthodox theology/philosophy, research packets, saved personal/project notes)?',
+        'Does answering accurately require searching the founder Obsidian vault THEIA-Vault (Debby papers, Orthodox theology/philosophy, research packets, saved personal/project notes)?',
       criteria: {
         true: 'Requires or strongly benefits from Obsidian vault notes, Debby papers, or prior research packets.',
         false: 'General chat, generic UI coding, or external live web facts unrelated to vault notes.',

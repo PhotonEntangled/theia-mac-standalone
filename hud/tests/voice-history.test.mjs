@@ -96,7 +96,7 @@ test('an answer that does not name its form says nothing and changes nothing', (
 
 test('wiring: the session shortens only after a full answer, and reads the form header', () => {
   const source = readFileSync(new URL('../app/lib/localVoice.ts', import.meta.url), 'utf8');
-  assert.match(source, /if \(toolCalls\.length === 0\) \{\s*answered = true;\s*break;/);
+  assert.match(source, /if \(toolCalls\.length === 0\) \{[\s\S]*?answered = !shouldPreserveToolResults\(lastFinishReason\);\s*break;/);
   assert.match(source, /if \(answered && !reply\.cancelled\) shrinkFinishedResults\(this\.messages\);/);
   assert.equal(source.match(/shrinkFinishedResults\(/g).length, 1, 'never in the middle of a reply');
   assert.match(source, /res\.headers\.get\('X-Jarvis-Reply-Form'\)/);

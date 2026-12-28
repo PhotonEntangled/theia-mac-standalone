@@ -1,3 +1,4 @@
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { JarvisTool, ToolResult } from './types';
@@ -67,9 +68,40 @@ export function screenShellCommand(command: string): ShellVerdict {
 const PRIVATE_PATH = /(^|[\\/])(\.ssh|\.aws|\.gnupg|\.kube|\.docker)([\\/]|$)|(^|[\\/])(\.env(\.[\w.-]+)?|\.netrc|id_rsa|id_ed25519|ai-proxy\.json|jarvis-server-account\.json|jarvis-speakers\.json|\.bambu-token\.json|jarvis-server-settings\.json|jarvis-approvals\.json(\.\d+\.tmp)?)$|[\\/](Keychains|Login Data|Cookies)([\\/]|$)/i;
 const SYSTEM_PATH = /^(\/(etc|System|usr|bin|sbin|private|var|Library)\/|[a-z]:\\(Windows|Program Files|ProgramData)\\)/i;
 
+/**
+ * Resolve the user's Desktop folder, handling Windows OneDrive Desktop redirection
+ * when `~/Desktop` does not exist.
+ */
+export function resolveDesktopDir(
+  homeDir = os.homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  existsSync: (p: string) => boolean = fs.existsSync,
+): string {
+  const defaultDesktop = path.join(homeDir, 'Desktop');
+  if (platform !== 'win32') return defaultDesktop;
+  if (existsSync(defaultDesktop)) return defaultDesktop;
+
+  const candidates = [
+    env.OneDrive ? path.join(env.OneDrive, 'Desktop') : '',
+    env.OneDriveConsumer ? path.join(env.OneDriveConsumer, 'Desktop') : '',
+    path.join(homeDir, 'OneDrive', 'Desktop'),
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return defaultDesktop;
+}
+
 /** A path as the user would mean it: ~ is their home folder, relative paths start there or at the session folder. */
 export function resolveUserPath(raw: string, cwd?: string): string {
   let p = raw.trim().replace(/^["']|["']$/g, '');
+  const desktopMatch = p.match(/^~[\\/]Desktop(?:[\\/](.*))?$/i);
+  if (desktopMatch) {
+    const rest = desktopMatch[1] ?? '';
+    return rest ? path.resolve(resolveDesktopDir(), rest) : resolveDesktopDir();
+  }
   if (p === '~') p = os.homedir();
   else if (p.startsWith('~/') || p.startsWith('~\\')) p = path.join(os.homedir(), p.slice(2));
   return path.resolve(cwd || os.homedir(), p);

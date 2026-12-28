@@ -1049,7 +1049,7 @@ export function SettingsModal({ isOpen, onClose, onSave, initialSettings, initia
                       <label className="jv-row-title" htmlFor="jv-memory">Whose memories to use</label>
                       <p className="jv-row-desc">
                         {ownerMode
-                          ? `${THEIA_NAME} already uses the ALETHEIORAMA Obsidian Vault & aletheia-server as the primary synced memory spine. Set a bucket name here only if sharing this PC with someone else.`
+                          ? `${THEIA_NAME} already uses the THEIA-Vault Obsidian Vault & aletheia-server as the primary synced memory spine. Set a bucket name here only if sharing this PC with someone else.`
                           : `On a shared computer, give each person their own name here so Jarvis remembers them separately. Leave empty and everyone shares one memory.`}
                       </p>
                       <input

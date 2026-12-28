@@ -41,7 +41,7 @@ afterEach(() => {
 describe('Dual-Map Indexing: Vault TOC, Code Graph & Context Map (Part B)', () => {
   it('refuses to create vault-graph.sqlite inside the Syncthing vault directory', () => {
     const root = makeTmpDir();
-    const vaultDir = path.join(root, 'ALETHEIORAMA');
+    const vaultDir = path.join(root, 'THEIA-Vault');
     fs.mkdirSync(vaultDir, { recursive: true });
 
     expect(() =>
@@ -51,7 +51,7 @@ describe('Dual-Map Indexing: Vault TOC, Code Graph & Context Map (Part B)', () =
 
   it('builds vault-graph.sqlite with FTS5, wikilink/backlink provenance (EXTRACTED/INFERRED/AMBIGUOUS), <=450-tok _INDEX.md, and zero mutation of founder notes', () => {
     const root = makeTmpDir();
-    const vaultDir = path.join(root, 'ALETHEIORAMA');
+    const vaultDir = path.join(root, 'THEIA-Vault');
     const dbPath = path.join(root, 'data', 'vault-graph.sqlite');
     fs.mkdirSync(path.join(vaultDir, 'Papers'), { recursive: true });
     fs.mkdirSync(path.join(vaultDir, 'Debby Research', 'Packets'), { recursive: true });
@@ -162,7 +162,7 @@ describe('Dual-Map Indexing: Vault TOC, Code Graph & Context Map (Part B)', () =
 
   it('enforces Mode x Specialist scoping (nz-tradies=0 tok, kurzgesagt public-only), mode_pins staleness, and impact_check tool dispatch', async () => {
     const root = makeTmpDir();
-    const vaultDir = path.join(root, 'ALETHEIORAMA');
+    const vaultDir = path.join(root, 'THEIA-Vault');
     const vaultDbPath = path.join(root, 'data', 'vault-graph.sqlite');
     const pinsPath = path.join(root, 'data', 'mode-pins.json');
     fs.mkdirSync(path.join(vaultDir, 'Papers'), { recursive: true });

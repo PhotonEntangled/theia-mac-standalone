@@ -235,9 +235,9 @@ export function ensureSoulMdInvariant(
 
 export function assertSqliteOutsideVault(dbPath: string): void {
   const resolved = path.resolve(dbPath).replace(/\\/g, '/').toLowerCase();
-  if (resolved.includes('/aletheiorama/') || resolved.endsWith('/aletheiorama')) {
+  if (resolved.includes('/THEIA-Vault/') || resolved.endsWith('/THEIA-Vault')) {
     throw new Error(
-      `CONSTITUTION_STORAGE_VIOLATION: SQLite database '${dbPath}' must NEVER reside inside /srv/aletheia/vault/ALETHEIORAMA.`,
+      `CONSTITUTION_STORAGE_VIOLATION: SQLite database '${dbPath}' must NEVER reside inside /srv/aletheia/vault/THEIA-Vault.`,
     );
   }
 }

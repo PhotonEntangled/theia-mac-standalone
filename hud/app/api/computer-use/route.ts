@@ -42,6 +42,11 @@ const SCRIPT_PATH = path.resolve(path.join(SCRIPTS_DIR, 'computer_use.py'));
 
 // Candidate Python binaries — used only when the compiled binary is absent.
 const PYTHON_CANDIDATES_UNIX = [
+  ...(process.env.JARVIS_PYTHON_PATH?.trim() ? [process.env.JARVIS_PYTHON_PATH.trim()] : []),
+  ...(process.env.JARVIS_DATA_DIR?.trim()
+    ? [path.join(process.env.JARVIS_DATA_DIR.trim(), 'cu-venv', 'bin', 'python')]
+    : []),
+  path.join(os.homedir(), '.local', 'share', 'AletheiaDesktop', 'cu-venv', 'bin', 'python'),
   path.join(os.homedir(), 'opt', 'anaconda3', 'bin', 'python3'),
   path.join(os.homedir(), 'anaconda3', 'bin', 'python3'),
   '/opt/anaconda3/bin/python3',

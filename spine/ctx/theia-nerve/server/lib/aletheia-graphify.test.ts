@@ -20,8 +20,8 @@ afterEach(() => {
 });
 
 describe('aletheia-graphify sandboxed external repo bridge', () => {
-  it('blocks ALETHEIORAMA, live theia-nerve, and path traversal escapes', () => {
-    expect(() => resolveGraphifyRepoPath('/srv/aletheia/vault/ALETHEIORAMA')).toThrow(/BLOCKED/);
+  it('blocks THEIA-Vault, live theia-nerve, and path traversal escapes', () => {
+    expect(() => resolveGraphifyRepoPath('/srv/aletheia/vault/THEIA-Vault')).toThrow(/BLOCKED/);
     expect(() => resolveGraphifyRepoPath('/srv/aletheia/stack/theia-nerve')).toThrow(/BLOCKED/);
     expect(() => resolveGraphifyRepoPath('../escape')).toThrow(/Unsafe/);
     expect(() => resolveGraphifyRepoPath('/etc')).toThrow(/escapes/);

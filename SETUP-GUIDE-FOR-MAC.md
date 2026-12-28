@@ -1,16 +1,15 @@
-# THEIA — Single-Mac Setup Guide (Zero Terminal Config Needed)
+# THEIA — Single-Mac Setup Guide (Zero-Docker v1.3.0)
 
-This guide gets THEIA running completely on a single Mac (M1–M4 or Intel) using your own OpenRouter key. You do **not** need to edit any config files by hand—just paste your key into THEIA's **PASTE RECEIVER** box and THEIA files everything away automatically.
+This guide gets THEIA running completely on a single Mac (M1–M4 or Intel) using your own OpenRouter key. **Docker Desktop is no longer needed**, and you do **not** need to edit any config files by hand—just paste your key into THEIA's **PASTE RECEIVER** box and THEIA files everything away automatically.
+
+> **Already installed v1.1.0 earlier?** You can simply open your existing THEIA and click the amber **UPDATE** button in the top bar, or run this new zero-Docker installer for a cleaner setup.
 
 ---
 
-## Step 1: Install 3 Free Apps (One-Time, ~5 Minutes)
+## Step 1: Install 2 Free Apps (One-Time, ~3 Minutes)
 
-1. **Docker Desktop for Mac:** Download from https://www.docker.com/products/docker-desktop/
-   - Click the Apple menu (top-left) -> **About This Mac**: if it says **M1, M2, M3, or M4**, choose **Apple Silicon**; otherwise choose **Intel**.
-   - Drag Docker to Applications, open it once, and leave it running (whale icon in the top menu bar).
-2. **Node.js (LTS):** Download the green **LTS** macOS installer (`.pkg`) from https://nodejs.org/ and run it.
-3. **Python 3.12:** Download the macOS installer (`.pkg`) from https://www.python.org/downloads/macos/ and run it.
+1. **Node.js (LTS, v22+):** Download the green **LTS** macOS installer (`.pkg`) from https://nodejs.org/ and run it.
+2. **Python 3.12 (Optional for local voice):** Download the macOS installer (`.pkg`) from https://www.python.org/downloads/macos/ and run it.
 
 ---
 
@@ -18,9 +17,9 @@ This guide gets THEIA running completely on a single Mac (M1–M4 or Intel) usin
 
 OpenRouter powers THEIA's AI models (pay-as-you-go, no monthly subscription):
 
-1. Go to https://openrouter.ai and sign in (Google sign-in works).
+1. Go to https://openrouter.ai/keys and sign in (Google sign-in works).
 2. Open **Credits** and add **$5–$10**.
-3. Open **Keys -> Create Key** and copy your key (starts with `sk-or-v1-...`).
+3. Click **Create Key**, name it `THEIA`, and copy your key (starts with `sk-or-v1-...`).
 
 > **Already included free (no keys needed):** Local voice (speaking + hearing) and web search work out of the box.
 
@@ -28,10 +27,10 @@ OpenRouter powers THEIA's AI models (pay-as-you-go, no monthly subscription):
 
 ## Step 3: Run the Automatic Installer
 
-1. Unzip `THEIA-Mac-Starter.zip`.
-2. Make sure **Docker Desktop** is open.
-3. **Right-click** (or Control-click) `setup-mac.command` -> **Open** -> **Open**. *(Right-clicking the first time bypasses Apple's unidentified-developer popup.)*
-4. Wait ~2–4 minutes while it sets up local voice models, builds THEIA, and opens THEIA in your browser automatically.
+1. If using `THEIA-Mac-Installer.zip`: unzip it, then **Right-click** (or Control-click) `Install-THEIA-Mac.command` -> **Open** -> **Open**.
+2. If using the full `THEIA-Mac-Starter.zip`: unzip it, then **Right-click** `setup-mac.command` -> **Open** -> **Open**.
+   *(Right-clicking the first time bypasses Apple's unidentified-developer popup.)*
+3. Wait ~3–5 minutes while it sets up local voice models, builds the native Spine & HUD, and opens THEIA in your browser automatically.
 
 ---
 
@@ -39,24 +38,12 @@ OpenRouter powers THEIA's AI models (pay-as-you-go, no monthly subscription):
 
 When THEIA opens:
 
-1. Look for the **PASTE RECEIVER** panel on screen (or click the green **PASTE** button in the top-right bar).
+1. Click the green **PASTE** button in the top bar (or use the **PASTE RECEIVER** panel on screen).
 2. Paste your OpenRouter key (`sk-or-v1-...`) into the box.
-3. *(Optional)* On a second line, add `NAME=YourFirstName`.
+3. *(Optional)* On a second line, add `NAME=Jared`.
 4. Click **Send to THEIA**.
 
 THEIA automatically verifies the key, writes it into the right config files, strips it out of chat history so it stays private, and greets you.
-
----
-
-## Optional Keys You Can Paste Into `PASTE RECEIVER` Anytime Later
-
-| What You Want | What to Paste in `PASTE RECEIVER` |
-|---|---|
-| **Your Name** | `NAME=Alex` |
-| **GitHub** (optional) | Your `ghp_...` or `github_pat_...` token |
-| **Google Calendar / Gmail** (optional) | Paste the JSON contents of your Google `credentials.json` |
-| **Home Assistant** (optional) | `HA_URL=http://homeassistant.local:8123` and `HA_TOKEN=your_token` |
-| **OpenAI / Brave** (optional) | `sk-proj-...` or `BSA...` |
 
 ---
 

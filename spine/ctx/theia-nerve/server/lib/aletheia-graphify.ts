@@ -2,7 +2,7 @@
  * Sandboxed External-Repo Graphify Bridge (AST Tree-Sitter + Leiden Knowledge Graph)
  *
  * Strictly scoped to `/srv/aletheia/external-repos` and `/srv/aletheia/worktrees`.
- * Never touches ALETHEIORAMA (handled by vault-graph.sqlite + QMD) or replaces
+ * Never touches THEIA-Vault (handled by vault-graph.sqlite + QMD) or replaces
  * `code-graph.sqlite` (`impact_check` on `theia-nerve`). Uses AST-only `--code-only`
  * indexing ($0 LLM API cost) via `execFile` with zero shell interpolation.
  *
@@ -43,7 +43,7 @@ const REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SAFE_REPO_NAME_RE = /^[A-Za-z0-9_.-]{1,100}$/;
 
 const FORBIDDEN_GRAPHIFY_PATHS = [
-  /\/srv\/aletheia\/vault\/ALETHEIORAMA/i,
+  /\/srv\/aletheia\/vault\/THEIA-Vault/i,
   /\/srv\/aletheia\/stack\/theia-nerve/i,
   /\/srv\/aletheia\/config/i,
   /\/srv\/aletheia\/archive-secrets/i,

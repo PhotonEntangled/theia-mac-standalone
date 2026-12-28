@@ -557,7 +557,7 @@ app.get('/api/aletheia/vault/list', rateLimitGeneral, async (c) => {
 
   return c.json({
     ok: true,
-    vault: 'ALETHEIORAMA',
+    vault: 'THEIA-Vault',
     readOnly: true,
     total: filtered.length,
     notes: filtered.slice(0, limit),

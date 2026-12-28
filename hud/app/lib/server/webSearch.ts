@@ -1,41 +1,106 @@
-import { searchDuckDuckGoHtml, type DdgHtmlResult } from '@/app/lib/ddg-html-search';
 import { describeEmpty, emptyCause, type PageKind, type PageSeen } from './searchOutcome';
-import { isNetworkError, isRetryableSearchStatus, retryOnce, statusFromError } from './retryOnce';
+import { isRetryableSearchStatus, statusFromError } from './retryOnce';
 
 /**
- * Web search that does not stop at the first source that fails.
+ * Fast self-hosted-first web search for THEIA Desktop HUD.
  *
- * DuckDuckGo's HTML page is the main source, but it rate-limits and changes
- * its markup. When it returns nothing, the lighter DuckDuckGo page is tried,
- * and after that Google News (fresh headlines) and Wikipedia (reference
- * pages), so a search nearly always comes back with something to read.
+ * 1. Primary: `theia-nerve` (`POST /api/aletheia/tools/web-search`) backed by
+ *    local `aletheia-searxng` (~0.5-1.5s, bounded 5s timeout).
+ * 2. Parallel fallback (4.5s timeout each, when spine is offline/empty):
+ *    Bing RSS + Google News RSS + Wikipedia + DuckDuckGo Lite in parallel,
+ *    avoiding sequential 8s-per-engine hangs and DDG CAPTCHA stalls.
  */
 
-export interface WebSearchResult extends DdgHtmlResult {
-  /** Which source the result came from, when it was not the main one. */
+export interface WebSearchResult {
+  title: string;
+  url: string;
+  snippet: string;
   via?: string;
 }
 
 export interface WebSearchOutcome {
   results: WebSearchResult[];
-  /** The sources tried, in order, and what each one did. */
   tried: string[];
 }
 
-const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
+const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const DEFAULT_ORIGIN = 'http://127.0.0.1:30190';
 
 const clean = (html: string) =>
-  html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;|&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
+  html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#0?39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
 
-/** Where a source leaves the page it got, so an empty answer can be explained. */
 interface Seen { page: PageSeen | null }
 
+function aletheiaOrigin(): string {
+  const explicit = process.env.ALETHEIA_BASE_URL?.trim();
+  if (explicit) return explicit.replace(/\/+$/, '');
+  const proxy = process.env.JARVIS_AI_PROXY?.trim();
+  if (proxy) return proxy.replace(/\/api\/aletheia(?:\/v1)?\/?$/i, '').replace(/\/+$/, '');
+  return DEFAULT_ORIGIN;
+}
+
+async function spineSearxSearch(query: string, max: number): Promise<WebSearchResult[]> {
+  const token = process.env.ALETHEIA_AUTH_TOKEN?.trim() || process.env.JARVIS_AI_PROXY_SECRET?.trim();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(`${aletheiaOrigin()}/api/aletheia/tools/web-search`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ query, limit: max }),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(5_000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as {
+    ok?: boolean;
+    results?: Array<{ title?: string; url?: string; snippet?: string; source?: string }>;
+  };
+  return (data.results ?? [])
+    .filter((r) => r.title && r.url)
+    .slice(0, max)
+    .map((r) => ({
+      title: String(r.title).trim(),
+      url: String(r.url).trim(),
+      snippet: String(r.snippet ?? '').trim(),
+      via: r.source || 'aletheia-searxng',
+    }));
+}
+
 async function text(seen: Seen, url: string, init?: RequestInit): Promise<string> {
-  const res = await fetch(url, { ...init, headers: { 'User-Agent': UA, ...(init?.headers ?? {}) }, signal: AbortSignal.timeout(7000), cache: 'no-store' });
+  const res = await fetch(url, {
+    ...init,
+    headers: { 'User-Agent': UA, ...(init?.headers ?? {}) },
+    signal: AbortSignal.timeout(4_500),
+    cache: 'no-store',
+  });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const body = await res.text();
   seen.page = { status: res.status, body };
   return body;
+}
+
+async function bingRss(query: string, max: number, seen: Seen): Promise<WebSearchResult[]> {
+  const xml = await text(seen, `https://www.bing.com/search?${new URLSearchParams({ q: query, format: 'rss' }).toString()}`);
+  const out: WebSearchResult[] = [];
+  for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+    const pick = (tag: string) => m[1].match(new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?</${tag}>`))?.[1]?.trim() ?? '';
+    const title = clean(pick('title'));
+    const url = pick('link');
+    if (!title || !/^https?:\/\//.test(url)) continue;
+    out.push({ title, url, snippet: clean(pick('description')).slice(0, 300), via: 'bing' });
+    if (out.length >= max) break;
+  }
+  return out;
 }
 
 async function duckLite(query: string, max: number, seen: Seen): Promise<WebSearchResult[]> {
@@ -84,40 +149,50 @@ async function wikipedia(query: string, max: number, seen: Seen): Promise<WebSea
     }));
 }
 
-export async function searchWeb(query: string, max = 8, signal?: AbortSignal): Promise<WebSearchOutcome> {
+export async function searchWeb(query: string, max = 8, _signal?: AbortSignal): Promise<WebSearchOutcome> {
   const tried: string[] = [];
-  /** Sources whose failure looked passing: a timeout, a network fault, HTTP 429 or 5xx. */
-  const passing = new Set<string>();
+
+  try {
+    const spineResults = await spineSearxSearch(query, max);
+    if (spineResults.length > 0) {
+      tried.push(`aletheia-searxng: ${spineResults.length} results`);
+      return { results: spineResults, tried };
+    }
+    tried.push('aletheia-searxng: 0 results');
+  } catch (err) {
+    tried.push(`aletheia-searxng: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
   const attempt = async (name: string, kind: PageKind, run: (seen: Seen) => Promise<WebSearchResult[]>): Promise<WebSearchResult[]> => {
     const seen: Seen = { page: null };
     try {
       const results = await run(seen);
-      // A42: "0 results" alone hid whether the source was blocked or truly had nothing.
       tried.push(results.length ? `${name}: ${results.length} results` : describeEmpty(name, seen.page, kind));
-      // A block page or a true "nothing found" is an answer; only a busy or failing server is not.
-      if (!results.length && seen.page && emptyCause(seen.page, kind) === 'http_error' && isRetryableSearchStatus(seen.page.status)) passing.add(name);
+      if (!results.length && seen.page && emptyCause(seen.page, kind) === 'http_error' && isRetryableSearchStatus(seen.page.status)) {
+        // non-blocking telemetry
+      }
       return results;
     } catch (err) {
-      if (isNetworkError(err) || isRetryableSearchStatus(statusFromError(err) ?? 0)) passing.add(name);
-      tried.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
+      const code = statusFromError(err);
+      tried.push(`${name}: ${code ? `HTTP ${code}` : err instanceof Error ? err.message : String(err)}`);
       return [];
     }
   };
 
-  // G10: the main source gets one more try, about a second later, when its failure looked passing.
-  const duck = (seen: Seen) => searchDuckDuckGoHtml(query, max, (status, body) => { seen.page = { status, body }; });
-  let results = await retryOnce(
-    (n) => (n === 1 ? attempt('duckduckgo', 'html', duck) : attempt('duckduckgo (retry)', 'html', duck)),
-    { shouldRetry: () => passing.has('duckduckgo'), signal },
-  );
-  if (!results.length) results = await attempt('duckduckgo-lite', 'html', (seen) => duckLite(query, max, seen));
-  if (!results.length) {
-    // Neither general search answered: fresh headlines and reference pages together.
-    const [news, wiki] = await Promise.all([
-      attempt('google-news', 'rss', (seen) => googleNews(query, Math.ceil(max * 0.6), seen)),
-      attempt('wikipedia', 'json', (seen) => wikipedia(query, Math.ceil(max * 0.4), seen)),
-    ]);
-    results = [...news, ...wiki].slice(0, max);
+  const [bing, lite, news, wiki] = await Promise.all([
+    attempt('bing', 'rss', (seen) => bingRss(query, Math.ceil(max * 0.6), seen)),
+    attempt('duckduckgo-lite', 'html', (seen) => duckLite(query, Math.ceil(max * 0.5), seen)),
+    attempt('google-news', 'rss', (seen) => googleNews(query, Math.ceil(max * 0.5), seen)),
+    attempt('wikipedia', 'json', (seen) => wikipedia(query, Math.ceil(max * 0.4), seen)),
+  ]);
+
+  const deduped: WebSearchResult[] = [];
+  const seenUrls = new Set<string>();
+  for (const hit of [...bing, ...lite, ...news, ...wiki]) {
+    if (seenUrls.has(hit.url)) continue;
+    seenUrls.add(hit.url);
+    deduped.push(hit);
+    if (deduped.length >= max) break;
   }
-  return { results, tried };
+  return { results: deduped, tried };
 }

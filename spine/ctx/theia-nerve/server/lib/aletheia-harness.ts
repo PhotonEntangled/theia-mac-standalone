@@ -227,7 +227,7 @@ const DEEP_ESCALATION_PATTERNS: Array<{ re: RegExp; reason: string; forcePass2?:
 const VALUE_ESCALATION_PATTERNS: Array<{ re: RegExp; reason: string }> = [
   { re: /\b(?:philosoph\w*|theolog\w*|patristic\w*|apologetic\w*|epistemolog\w*|metaphysic\w*|ontolog\w*|metaethic\w*|soteriolog\w*)\b/i, reason: 'Philosophical/theological inquiry' },
   { re: /\b(?:Palamas|Maximus|Damascus|Nyssa|Cappadocian|Aquinas|Thomis\w*|Scotis\w*|Hesychas\w*|ousia|energeia|essence[-\s]?energies|Filioque|Trinity|Trinitarian|Advaita|Madhyamaka|Swinburne|Agrippan)\b/i, reason: 'Theological/worldview analysis' },
-  { re: /\b(?:Eastern\s+Orthodox\w*|worldview\s+compar\w*|cross[-\s]?link\w*|wikilink\w*|ALETHEIORAMA|vault\s+notes?|Paper\s+\d+)\b/i, reason: 'Vault cross-linking / analytical check' },
+  { re: /\b(?:Eastern\s+Orthodox\w*|worldview\s+compar\w*|cross[-\s]?link\w*|wikilink\w*|THEIA-Vault|vault\s+notes?|Paper\s+\d+)\b/i, reason: 'Vault cross-linking / analytical check' },
   { re: /\b(?:red[-\s]?team|steelman|comparative\s+analys\w*|trade[-\s]?off\s+analys\w*|unit\s+economics|premise\s+audit|logical\s+fallac\w*|critique\s+this|analyse\s+this|analyze\s+this)\b/i, reason: 'Analytical check / structured reasoning' },
 ];
 

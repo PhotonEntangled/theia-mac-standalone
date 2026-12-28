@@ -11,6 +11,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { sfx } from '../../lib/sfx';
 import { PlanMarkdownRenderer } from './PlanMarkdownRenderer';
+import { AntigravitySwarmPanel } from './AntigravitySwarmPanel';
 
 export interface TopologySpecialist {
   id: string;
@@ -208,6 +209,7 @@ export function SwarmTopologyView({
   onAction,
   onRefresh,
 }: SwarmTopologyViewProps) {
+  const [viewTab, setViewTab] = useState<'swarm' | 'topology'>('swarm');
   const [selectedPodId, setSelectedPodId] = useState<string | null>(null);
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const [selectedSpecialistId, setSelectedSpecialistId] = useState<string | null>(null);
@@ -497,6 +499,38 @@ export function SwarmTopologyView({
 
   return (
     <div className="flex flex-col gap-2.5 text-[11.5px] text-[var(--jv-ink)]">
+      {/* Primary View Switcher: SWARM (default) | TOPOLOGY & ROUTING */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 pb-2">
+        <button
+          type="button"
+          onClick={() => { sfx('select', 0.35); setViewTab('swarm'); }}
+          className="cursor-pointer rounded-md border px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors"
+          style={
+            viewTab === 'swarm'
+              ? { borderColor: 'rgba(var(--accent-rgb), 0.6)', background: 'rgba(var(--accent-rgb), 0.22)', color: 'var(--jv-ink)' }
+              : { borderColor: 'rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.02)', color: 'var(--jv-faint)' }
+          }
+        >
+          SWARM
+        </button>
+        <button
+          type="button"
+          onClick={() => { sfx('select', 0.35); setViewTab('topology'); }}
+          className="cursor-pointer rounded-md border px-3 py-1 font-mono text-[11px] uppercase tracking-wider transition-colors"
+          style={
+            viewTab === 'topology'
+              ? { borderColor: 'rgba(var(--accent-rgb), 0.6)', background: 'rgba(var(--accent-rgb), 0.22)', color: 'var(--jv-ink)' }
+              : { borderColor: 'rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.02)', color: 'var(--jv-faint)' }
+          }
+        >
+          TOPOLOGY &amp; ROUTING
+        </button>
+      </div>
+
+      {viewTab === 'swarm' ? (
+        <AntigravitySwarmPanel />
+      ) : (
+        <>
       <style>{`
         @keyframes jvBeamFlow {
           from { stroke-dashoffset: 24; }
@@ -1329,6 +1363,8 @@ export function SwarmTopologyView({
           );
         })()}
       </div>
+        </>
+      )}
     </div>
   );
 }

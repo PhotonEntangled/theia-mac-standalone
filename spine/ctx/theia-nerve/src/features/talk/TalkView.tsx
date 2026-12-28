@@ -2407,7 +2407,7 @@ export function TalkView({ compact = false, initialReaderOpen = false, onSurface
                   type="button"
                   data-testid="talk-open-source-btn"
                   onClick={() => setSourcePickerOpen(true)}
-                  title="Open PDF paper, web URL, or ALETHEIORAMA vault note"
+                  title="Open PDF paper, web URL, or THEIA-Vault vault note"
                   className="flex min-h-[44px] lg:min-h-0 cursor-pointer items-center gap-1.5 rounded-md border border-cyan-500/20 bg-[#08121d] px-2.5 py-1 text-[0.76rem] font-medium text-[#cbd5e1] transition-colors hover:border-[#dc2626]/60 hover:text-[#f8fafc]"
                 >
                   <FolderOpen className="h-3.5 w-3.5 text-[#dc2626]" />
@@ -2445,7 +2445,7 @@ export function TalkView({ compact = false, initialReaderOpen = false, onSurface
               type="button"
               onClick={() => void handleDistillMemory()}
               disabled={isDistilling || messages.length === 0}
-              title="Distill this conversation into ALETHEIORAMA/_theia-memory/sessions/"
+              title="Distill this conversation into THEIA-Vault/_theia-memory/sessions/"
               className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-[#111216] px-2.5 py-1 text-[0.76rem] text-[#94a3b8] transition-colors hover:border-[rgba(226,232,240,0.22)] hover:text-[#f1f5f9] disabled:cursor-not-allowed disabled:opacity-45"
             >
               {isDistilling ? (
@@ -3264,7 +3264,7 @@ export function TalkView({ compact = false, initialReaderOpen = false, onSurface
         />
       )}
 
-      {/* Unified Primary Source Picker Modal (PDF Upload / Web URL / ALETHEIORAMA Vault) */}
+      {/* Unified Primary Source Picker Modal (PDF Upload / Web URL / THEIA-Vault Vault) */}
       {!compact && (
         <SourcePickerModal
           open={sourcePickerOpen}

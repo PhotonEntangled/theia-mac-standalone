@@ -101,6 +101,8 @@ export function stepChangesState(tool: string, args: Record<string, unknown>, is
 export class RepeatGuard {
   private changes = 0;
   private readonly seen = new Map<string, { count: number; changesAt: number }>();
+  private lastRefusedTool: string | null = null;
+  private consecutiveRefusals = 0;
 
   private readonly limit: number;
 
@@ -117,7 +119,21 @@ export class RepeatGuard {
     entry.count += 1;
     entry.changesAt = this.changes;
     this.seen.set(key, entry);
-    return entry.count <= this.limit;
+    const allowed = entry.count <= this.limit;
+    if (allowed) {
+      this.lastRefusedTool = null;
+      this.consecutiveRefusals = 0;
+    } else {
+      this.consecutiveRefusals = this.lastRefusedTool === tool ? this.consecutiveRefusals + 1 : 1;
+      this.lastRefusedTool = tool;
+    }
+    return allowed;
+  }
+
+  /** How many times in a row `allow` has refused (optionally for a specific tool name). */
+  consecutiveRefusalCount(tool?: string): number {
+    if (tool !== undefined && this.lastRefusedTool !== tool) return 0;
+    return this.consecutiveRefusals;
   }
 
   /** A step that may have changed the computer has run. */

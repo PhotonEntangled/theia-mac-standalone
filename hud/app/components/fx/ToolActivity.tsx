@@ -193,11 +193,9 @@ function ChipView({ chip, side, compact }: { chip: Chip; side: 'left' | 'right';
         <span className="jv-title block truncate text-[11.5px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--jv-ink)', maxWidth: 150 }}>
           {chip.title}
         </span>
-        {!compact && (
-          <span className="jv-readout block truncate text-[9px]" style={{ color: tone, maxWidth: 150 }}>
-            {chip.state === 'running' ? chip.verb : chip.state === 'ok' ? 'Done' : 'Failed'}
-          </span>
-        )}
+        <span className="jv-readout block truncate text-[9px]" style={{ color: tone, maxWidth: compact ? 150 : 180 }}>
+          {chip.state === 'running' ? chip.verb : chip.state === 'ok' ? 'Done' : 'Failed'}
+        </span>
       </span>
     </motion.div>
   );
@@ -207,9 +205,25 @@ export function ToolActivity({ compact = false }: { compact?: boolean }) {
   const [chips, setChips] = useState<Chip[]>([]);
   const [side, setSide] = useState<'left' | 'right'>('right');
   const timers = useRef<number[]>([]);
+  const staleTimers = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     const later = (fn: () => void, ms: number) => { timers.current.push(window.setTimeout(fn, ms)); };
+    const clearStaleTimer = (chipId: string) => {
+      const existing = staleTimers.current.get(chipId);
+      if (existing !== undefined) {
+        window.clearTimeout(existing);
+        staleTimers.current.delete(chipId);
+      }
+    };
+    const armStaleTimer = (chipId: string) => {
+      clearStaleTimer(chipId);
+      const handle = window.setTimeout(() => {
+        staleTimers.current.delete(chipId);
+        setChips((cur) => cur.filter((c) => c.id !== chipId));
+      }, 45_000);
+      staleTimers.current.set(chipId, handle);
+    };
 
     const onTool = (ev: ToolEvent) => {
       if (ev.phase === 'start') {
@@ -265,6 +279,12 @@ export function ToolActivity({ compact = false }: { compact?: boolean }) {
       const isTransient = event.phase === 'raised' || event.phase === 'changed' || event.phase === 'step' || event.phase === 'file-changed' || event.phase === 'dispatched';
       const chipId = event.taskId ? `${event.kind}:${event.taskId}` : event.id;
 
+      if (event.kind === 'thread-update') {
+        clearStaleTimer('server-agent:spine-live');
+        setChips((cur) => cur.map((c) => (c.id === 'server-agent:spine-live' ? { ...c, state: 'ok' } : c)));
+        later(() => setChips((cur) => cur.filter((c) => c.id !== 'server-agent:spine-live')), 900);
+      }
+
       setSide(coreCenter().x > window.innerWidth * 0.62 ? 'left' : 'right');
       corePulse(isTerminal ? 0.85 : 0.7);
       setChips((prev) => {
@@ -276,17 +296,23 @@ export function ToolActivity({ compact = false }: { compact?: boolean }) {
       });
 
       if (isTerminal || isTransient) {
+        clearStaleTimer(chipId);
         const ok = event.phase !== 'failed' && event.ok !== false;
         later(() => {
           setChips((cur) => cur.map((c) => (c.id === chipId ? { ...c, state: ok ? 'ok' : 'failed' } : c)));
           later(() => setChips((cur) => cur.filter((c) => c.id !== chipId)), ok ? 1100 : 2100);
         }, MIN_VISIBLE_MS);
+      } else if (event.kind === 'server-agent') {
+        armStaleTimer(chipId);
       }
     });
     const pending = timers.current;
+    const pendingStale = staleTimers.current;
     return () => {
       unsubscribe();
       pending.forEach((t) => window.clearTimeout(t));
+      pendingStale.forEach((t) => window.clearTimeout(t));
+      pendingStale.clear();
     };
   }, []);
 

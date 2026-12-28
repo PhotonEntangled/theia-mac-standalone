@@ -153,7 +153,7 @@ export function buildPodPlanMarkdown(input: {
     `- **Artifact Output Root (writes permitted for stage reports/plan):** \`${artifactRoot}\``,
     `- **Code Worktree Write Root (ONLY writable code directory):** \`${worktreeRoot}\``,
     '- **Canonical Repos (`/srv/aletheia/external-repos/*`):** **READ-ONLY** to pod workers.',
-    '- **Read-Only Obsidian Vault:** `/srv/aletheia/vault/ALETHEIORAMA` (`Papers/`, `Debby Research/`, `Sources/`, `Journal/`)',
+    '- **Read-Only Obsidian Vault:** `/srv/aletheia/vault/THEIA-Vault` (`Papers/`, `Debby Research/`, `Sources/`, `Journal/`)',
     '- **Read-Only Nerve Contract:** `/srv/aletheia/stack/theia-nerve`',
     '- **Worker Tools:** `read_file`, `write_file`, `list_dir`, `exec` (worktree `vitest` on PATH), `web_search`, `fetch_url`',
     '',
