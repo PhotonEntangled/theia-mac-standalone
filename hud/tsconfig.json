@@ -43,6 +43,7 @@
     "node_modules",
     "electron",
     "electron-scripts",
-    "dist-electron"
+    "dist-electron",
+    "packages"
   ]
 }

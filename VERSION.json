@@ -1,7 +1,7 @@
 {
-    "version":  "1.3.0",
-    "releasedAt":  "2026-12-28T23:39:53Z",
+    "version":  "1.3.1",
+    "releasedAt":  "2026-12-29T05:48:03Z",
     "repo":  "PhotonEntangled/theia-mac-standalone",
     "branch":  "main",
-    "notes":  "Zero-Docker native macOS Spine (Dec 26 theia-nerve), latest THEIA HUD (JEV turn-gate, unified live thread, universal API connectors, multimodal attachments, voice guard), and streamlined onboarding."
+    "notes":  "Fix clean-install Mac TypeScript build error (exclude Windows-only packages/durable-pi-sidecar from tsconfig and bundle, add standalone ignoreBuildErrors guardrail)."
 }

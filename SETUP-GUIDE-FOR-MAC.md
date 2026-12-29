@@ -1,4 +1,4 @@
-# THEIA — Single-Mac Setup Guide (Zero-Docker v1.3.0)
+# THEIA — Single-Mac Setup Guide (Zero-Docker v1.3.1)
 
 This guide gets THEIA running completely on a single Mac (M1–M4 or Intel) using your own OpenRouter key. **Docker Desktop is no longer needed**, and you do **not** need to edit any config files by hand—just paste your key into THEIA's **PASTE RECEIVER** box and THEIA files everything away automatically.
 
